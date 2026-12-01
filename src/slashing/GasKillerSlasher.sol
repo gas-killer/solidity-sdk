@@ -52,15 +52,23 @@ struct TracedInputs {
 ///
 ///      1. The digest is rebuilt from the evidence with `TransitionDigest`, the signed
 ///         `inputsHash` included.
-///      2. `accused ∪ nonSigners` must be exactly the operator set at `refBlock`: the lists are
+///      2. `accused ∪ nonSigners` must cover the operator set at `refBlock`: the lists are
 ///         strictly ascending and disjoint, and their keys sum to the registry's checkpointed
-///         `X_all` at `refBlock`. Proof of possession at registration rules out keys built to
-///         cancel each other, so a matching sum means matching sets.
+///         `X_all` at `refBlock`.
 ///      3. The signature must verify against `Σ accused`, the aggregate of the signers.
 ///
-///      So the authority can only slash operators whose key is in a valid signature over the
-///      digest it presents; it cannot name an operator who did not sign. It is trusted only on
-///      the question of fraud. No threshold is checked: signing a fraudulent digest is the
+///      A matching sum doesn't always mean matching sets. Proof of possession at registration
+///      means every key's secret is known to whoever registered it, so no one can register a key
+///      built from an honest operator's key. But operators who collude can register a key that
+///      is a sum of their own (`K3 = K1 + K2`, with the PoP signed by `sk1 + sk2`). A signature
+///      under `K3` then verifies against `{K1, K2}` as well, and the slasher accepts either
+///      breakdown. So every accused key is controlled by the signers, and an honest operator
+///      who didn't sign can't be named. But one call may not reach the whole colluding group:
+///      slash each breakdown separately. `slashedFor` is per operator, so the later calls go
+///      through.
+///
+///      So the authority can only slash operators whose secret is in a valid signature over the
+///      digest it presents. It is trusted only on the question of fraud. No threshold is checked: signing a fraudulent digest is the
 ///      offense, whether or not it ever settled.
 ///
 ///      There are two offenses:

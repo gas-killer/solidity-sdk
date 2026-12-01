@@ -87,6 +87,8 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ISchnorrSlashingRegis
     ///      governs membership, so a tombstone is inert for verification — it is not in `X_all`,
     ///      not counted in `totalWeight`, and rejected as a non-signer. Re-registration
     ///      overwrites the record wholesale, clearing `exitBlock`.
+    ///      The getter returns `(x, y, weight, registered, exitBlock, slashed)`. `slashed` was
+    ///      added in v0.3.0; readers built for v0.2.0 decode five values and must be updated.
     mapping(address => Operator) public operators;
 
     /// A scheduled operator-set change: announced now, applicable from `eligibleBlock`.

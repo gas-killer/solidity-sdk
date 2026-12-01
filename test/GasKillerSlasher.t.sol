@@ -412,6 +412,52 @@ contract GasKillerSlasherTest is Test {
         assertEq(address(slasher.penalty()), address(0), "zero turns it off");
     }
 
+    /// Colluders can register a key that is the sum of their own (`K3 = K1 + K2`, PoP signed with
+    /// `sk1 + sk2`). A signature under it verifies as `{C3}` and as `{C1, C2}`, and no single call
+    /// names all three, but each breakdown is slashable in its own call.
+    function test_aSumKeyIsSlashedOneBreakdownAtATime() public {
+        uint256 k3 = addmod(keyOf[ids[0]], keyOf[ids[1]], SchnorrVerify.N);
+        _register(k3);
+        address c3 = _identity(k3);
+        keyOf[c3] = k3;
+        vm.roll(block.number + 2);
+
+        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA);
+        address[] memory alone = new address[](1);
+        alone[0] = c3;
+        address[] memory rest = new address[](4);
+        for (uint256 i = 0; i < 4; ++i) {
+            rest[i] = ids[i];
+        }
+        (SlashEvidence memory e,) = _signed(alone, _sorted(rest), slasher.inputsHashOf(t));
+
+        // All three at once sum to 2·K3, which the signature doesn't verify against.
+        address[] memory all3 = new address[](3);
+        (all3[0], all3[1], all3[2]) = (ids[0], ids[1], c3);
+        e.nonSigners = new address[](2);
+        (e.nonSigners[0], e.nonSigners[1]) = (ids[2], ids[3]);
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.InvalidSignature.selector);
+        slasher.slash(e, t, _sorted(all3), "");
+
+        // {C3}, with the other four as non-signers.
+        e.nonSigners = _sorted(rest);
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, alone, "");
+
+        // {C1, C2}, with C3 and the two honest operators as non-signers.
+        address[] memory pair = new address[](2);
+        (pair[0], pair[1]) = (ids[0], ids[1]);
+        address[] memory others = new address[](3);
+        (others[0], others[1], others[2]) = (ids[2], ids[3], c3);
+        e.nonSigners = _sorted(others);
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, pair, "");
+
+        assertTrue(registry.isSlashed(c3) && registry.isSlashed(ids[0]) && registry.isSlashed(ids[1]));
+        assertFalse(registry.isSlashed(ids[2]) || registry.isSlashed(ids[3]), "honest operators untouched");
+    }
+
     function test_registryOnlyTakesSlashesFromTheSlasher() public {
         address[] memory one = new address[](1);
         one[0] = ids[0];
@@ -548,6 +594,15 @@ contract GasKillerSlasherTest is Test {
     function _identity(uint256 key) private returns (address) {
         (uint256 px, uint256 py) = SchnorrSigner.publicKey(key);
         return registry.pointAddress(px, py);
+    }
+
+    function _sorted(address[] memory a) private pure returns (address[] memory) {
+        for (uint256 i = 0; i < a.length; ++i) {
+            for (uint256 j = i + 1; j < a.length; ++j) {
+                if (a[j] < a[i]) (a[i], a[j]) = (a[j], a[i]);
+            }
+        }
+        return a;
     }
 
     function _sortIds() private {

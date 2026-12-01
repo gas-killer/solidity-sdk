@@ -11,6 +11,7 @@ import {IGasKillerSDKBatch, TaskSubmission} from "../src/interface/IGasKillerSDK
 import {ISchnorrStakeRegistry} from "../src/interface/ISchnorrStakeRegistry.sol";
 import {StateChangeHandlerLib, StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {TEST_INPUTS} from "./utils/TestInputs.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 
 /// Registry stub with a settable verdict — the guard/latch/batch control flow under test
 /// is independent of real signature verification (covered in SchnorrStakeRegistry.t.sol).
@@ -225,7 +226,11 @@ contract GasKillerSDKHardeningTest is Test {
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates) internal view returns (bytes32) {
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates));
+        return sha256(
+            abi.encode(
+                TransitionDigest.VERSION, transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates
+            )
+        );
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates, uint256 value)
@@ -234,7 +239,18 @@ contract GasKillerSDKHardeningTest is Test {
         returns (bytes32)
     {
         if (value == 0) return _digest(transitionIndex, targetFn, updates);
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates, value));
+        return sha256(
+            abi.encode(
+                TransitionDigest.VERSION,
+                transitionIndex,
+                block.chainid,
+                address(sdk),
+                targetFn,
+                TEST_INPUTS,
+                updates,
+                value
+            )
+        );
     }
 
     function _submission(uint256 transitionIndex, bytes memory updates) internal view returns (TaskSubmission memory) {
@@ -814,14 +830,43 @@ contract GasKillerSDKHardeningTest is Test {
     function test_digestEncodings() public view {
         bytes memory updates = _storeUpdate(bytes32(0), bytes32(uint256(7)));
         bytes4 fn = bytes4(keccak256("set()"));
-        bytes32 zero = sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, TEST_INPUTS, updates));
+        bytes32 zero = sha256(
+            abi.encode(TransitionDigest.VERSION, uint256(3), block.chainid, address(sdk), fn, TEST_INPUTS, updates)
+        );
         assertEq(sdk.getMessageHash(3, fn, TEST_INPUTS, updates), zero, "zero-value digest");
         assertEq(sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 0), zero, "explicit zero matches");
         assertEq(
             sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 5),
-            sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, TEST_INPUTS, updates, uint256(5))),
+            sha256(
+                abi.encode(
+                    TransitionDigest.VERSION,
+                    uint256(3),
+                    block.chainid,
+                    address(sdk),
+                    fn,
+                    TEST_INPUTS,
+                    updates,
+                    uint256(5)
+                )
+            ),
             "valued digest appends the value"
         );
+    }
+
+    /// Without `VERSION`, the no-ETH encoding with `inputsHash = 0xc0` is byte-identical to the
+    /// v0.2.0 encoding for a 192-wei transition, so that signature would settle with no ETH. The
+    /// tag keeps the two apart.
+    function test_digestCannotCollideWithV020() public view {
+        bytes memory updates = _storeUpdate(bytes32(0), bytes32(uint256(7)));
+        bytes4 fn = bytes4(keccak256("set()"));
+        bytes32 inputs = bytes32(uint256(0xc0));
+        bytes memory v020Valued = abi.encode(uint256(3), block.chainid, address(sdk), fn, updates, uint256(0xc0));
+        assertEq(
+            keccak256(v020Valued),
+            keccak256(abi.encode(uint256(3), block.chainid, address(sdk), fn, inputs, updates)),
+            "the untagged encodings collide"
+        );
+        assertTrue(sdk.getMessageHash(3, fn, inputs, updates) != sha256(v020Valued), "the tag separates them");
     }
 
     /// A consumer at the same address on another chain, behind a registry with the same

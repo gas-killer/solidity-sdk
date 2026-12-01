@@ -6,6 +6,7 @@ import {GasKillerSDK} from "../src/GasKillerSDK.sol";
 import {ISchnorrStakeRegistry} from "../src/interface/ISchnorrStakeRegistry.sol";
 import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {TEST_INPUTS} from "./utils/TestInputs.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 
 /// A registry stub that returns a settable verdict, so the SDK wrapper's control flow
 /// (digest reconstruction, transition-index and staleness checks, state application) can be
@@ -52,7 +53,11 @@ contract GasKillerSDKTest is Test {
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates) internal view returns (bytes32) {
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates));
+        return sha256(
+            abi.encode(
+                TransitionDigest.VERSION, transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates
+            )
+        );
     }
 
     function test_verifyAndUpdate_appliesStore() public {

@@ -4,6 +4,7 @@ pragma solidity ^0.8.29;
 import {Test} from "forge-std/Test.sol";
 import {NestedFrames} from "../src/libraries/NestedFrames.sol";
 import {MerkleBuilder} from "./utils/MerkleBuilder.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 
 contract NestedFramesHarness {
     function decode(bytes calldata encoded) external pure returns (NestedFrames.Witness memory) {
@@ -29,14 +30,26 @@ contract NestedFramesTest is Test {
 
     function test_rootLeafEqualsTheDigest() public view {
         bytes memory updates = hex"c0ffee";
-        bytes32 expected = sha256(abi.encode(uint256(7), block.chainid, A, bytes4(0x12345678), bytes32(0), updates));
+        bytes32 expected = sha256(
+            abi.encode(TransitionDigest.VERSION, uint256(7), block.chainid, A, bytes4(0x12345678), bytes32(0), updates)
+        );
         assertEq(NestedFrames.rootLeaf(7, A, 0x12345678, bytes32(0), updates, 0), expected);
     }
 
     function test_valuedRootLeafEqualsTheValuedDigest() public view {
         bytes memory updates = hex"c0ffee";
-        bytes32 expected =
-            sha256(abi.encode(uint256(7), block.chainid, A, bytes4(0x12345678), bytes32(0), updates, uint256(5)));
+        bytes32 expected = sha256(
+            abi.encode(
+                TransitionDigest.VERSION,
+                uint256(7),
+                block.chainid,
+                A,
+                bytes4(0x12345678),
+                bytes32(0),
+                updates,
+                uint256(5)
+            )
+        );
         assertEq(NestedFrames.rootLeaf(7, A, 0x12345678, bytes32(0), updates, 5), expected);
         assertTrue(
             expected != NestedFrames.rootLeaf(7, A, 0x12345678, bytes32(0), updates, 0), "value changes the leaf"

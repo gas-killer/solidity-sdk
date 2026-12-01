@@ -120,8 +120,12 @@ task was analyzed with:
 
 | Settled with | Signed digest |
 |---|---|
-| no ETH | `sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates))` |
-| `value` wei | `sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates, value))` |
+| no ETH | `sha256(abi.encode(VERSION, transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates))` |
+| `value` wei | `sha256(abi.encode(VERSION, transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates, value))` |
+
+`VERSION` is the `bytes32` `keccak256("gas-killer/transition-digest/v0.3.0")`
+(`0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4`), exported as
+`TransitionDigest.VERSION`.
 
 `inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata)))`
 commits the quorum to the call it traced: the `msg.sender`, the block whose state it ran against
@@ -129,10 +133,15 @@ and the full calldata. Settlement checks only that it isn't zero (`MissingInputs
 signer that leaves it unset fails loudly. Beyond that it is opaque on-chain; it is what lets a
 wrong transition be re-executed and its signers slashed (see [Slashing](#slashing)). All three encodings live in
 `libraries/TransitionDigest.sol`, which the SDK, the nested root leaf and the slasher share.
-SDK v0.2.0 and earlier sign the same fields without `inputsHash`.
+SDK v0.2.0 signs the same fields without `VERSION` or `inputsHash`; for older versions, see the
+interface ID table below.
 
-The two encodings cannot collide, because their heads differ in length. `getMessageHash` returns
-the zero-value digest and `getMessageHashWithValue` either one.
+The two encodings here cannot collide, because their heads differ in length. `VERSION` keeps them
+apart from earlier versions' encodings too. Without it, the no-ETH encoding would have as many
+head words as v0.2.0's with-ETH encoding. Then an `inputsHash` of `0xc0` would make it
+byte-identical to a v0.2.0 digest for 192 wei, so that signature could settle on an upgraded
+consumer with no ETH. `getMessageHash` returns the zero-value digest and
+`getMessageHashWithValue` either one.
 
 The chain id stops a signature from settling on another chain. Without it, a consumer deployed at
 the same address on two chains (a deterministic factory, or the same deployer nonce), behind
@@ -296,7 +305,13 @@ registering again. It takes no funds and does not depend on EigenLayer.
 3. It verifies the signature against `Σ accused`, the signers' aggregate key.
 
 So the authority can name only operators whose keys are in a valid signature over the digest it
-presents; it cannot frame a non-signer. It is trusted only on the question of fraud. The slasher
+presents; it cannot frame an honest non-signer. It is trusted only on the question of fraud.
+
+A matching sum doesn't always mean one exact signer set. Proof of possession stops anyone from
+registering a key built from an honest operator's key, but colluding operators can register a
+key that is the sum of their own (`K3 = K1 + K2`). A signature under `K3` then also verifies as
+`{K1, K2}`, and no single call can name all three: their sum is `2·K3`. Slash each breakdown in
+its own call; the per-operator record below lets the later ones through. The slasher
 doesn't check that the anchor block is at or before the reference block, or that the target
 settles against this registry: neither bears on who signed, and a consumer can change registries
 after the signature.
@@ -310,7 +325,10 @@ reverts with `AlreadySlashed` if none are left.
 any announced change for each operator, removes it from the set if it is still in it (a forced
 mutation: it emits `ForcedMutation` and invalidates rounds in flight, like `deregisterOperator`),
 and sets `slashed`, which makes `announceRegister`, `registerOperator` and a queued registration
-revert with `OperatorSlashed`. An optional `ISlashPenalty` hook on the slasher runs after; a bond
+revert with `OperatorSlashed`. `slashed` is a new last field of the registry's `Operator`
+record, so the public `operators(address)` getter returns six values from v0.3.0, not five:
+`(x, y, weight, registered, exitBlock, slashed)`. Update off-chain decoders that read it, or use
+`isSlashed(address)`. An optional `ISlashPenalty` hook on the slasher runs after; a bond
 vault or a restaking adapter plugs in there. A hook that reverts doesn't undo the ejection: the
 slasher emits `PenaltyFailed` and carries on. `setPenalty` accepts only a contract, or zero for
 none.

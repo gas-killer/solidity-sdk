@@ -10,6 +10,7 @@ import {IGasKillerSDK} from "../../src/interface/IGasKillerSDK.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {StateUpdateType} from "../../src/StateChangeHandlerLib.sol";
 import {TEST_INPUTS} from "../utils/TestInputs.sol";
+import {TransitionDigest} from "../../src/libraries/TransitionDigest.sol";
 
 /// A registry stub that returns a settable verdict (same pattern as
 /// `GasKillerSDK.t.sol`), so the example contract's `verifyAndUpdate` flow can be
@@ -64,7 +65,15 @@ contract ArraySummationTest is Test {
     function test_getMessageHash_parity() public view {
         bytes memory updates = _storeUpdate(bytes32(uint256(0)), bytes32(uint256(99)));
         bytes32 expected = sha256(
-            abi.encode(uint256(0), block.chainid, address(target), ArraySummation.sum.selector, bytes32(0), updates)
+            abi.encode(
+                TransitionDigest.VERSION,
+                uint256(0),
+                block.chainid,
+                address(target),
+                ArraySummation.sum.selector,
+                bytes32(0),
+                updates
+            )
         );
         assertEq(
             target.getMessageHash(0, ArraySummation.sum.selector, bytes32(0), updates),

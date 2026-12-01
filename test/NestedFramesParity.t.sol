@@ -17,7 +17,7 @@ contract NestedFramesParityTest is Test {
     function test_rootLeafVector() public view {
         assertEq(
             NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 0),
-            0x008de1c56e61ccc427e6156adec93526e565ec0703a195935c019b5819d9434f
+            0x04fb7ada9fc6f403beaee982f0568744c66d954395a4c0f6bc8bb9a64f798145
         );
     }
 
@@ -25,7 +25,7 @@ contract NestedFramesParityTest is Test {
     function test_valuedRootLeafVector() public view {
         assertEq(
             NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 5),
-            0x5801f9331a13300e1092de6c9353df3e52ed1e8936674fad93dc7bd7a91c0bc2
+            0xef4f22b13bfad251e1fce7349f499c83377ed2b326e9903eab9d20b1f5fecfac
         );
     }
 

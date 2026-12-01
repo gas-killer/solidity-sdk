@@ -18,11 +18,11 @@ import {ISchnorrStakeRegistry} from "./interface/ISchnorrStakeRegistry.sol";
 ///         **single** aggregate Schnorr signature verified against a `SchnorrStakeRegistry`
 ///         (constant gas, non-signer subtraction) and applies the signed state updates.
 ///
-/// @dev The signed message is `sha256(abi.encode(transitionIndex, block.chainid,
+/// @dev The signed message is `sha256(abi.encode(VERSION, transitionIndex, block.chainid,
 ///      address(this), targetFunction, inputsHash, storageUpdates))` for a transition settled
-///      with no ETH, and `sha256(abi.encode(transitionIndex, block.chainid, address(this),
-///      targetFunction, inputsHash, storageUpdates, value))` for one settled with `value` wei
-///      (see `TransitionDigest`). It is independent of the signature scheme, so the off-chain
+///      with no ETH, and `sha256(abi.encode(VERSION, transitionIndex, block.chainid,
+///      address(this), targetFunction, inputsHash, storageUpdates, value))` for one settled with
+///      `value` wei, where `VERSION` is `TransitionDigest.VERSION` (see `TransitionDigest`). It is independent of the signature scheme, so the off-chain
 ///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
 ///
 ///      `inputsHash` commits the quorum to the caller, anchor block and full calldata it traced.
