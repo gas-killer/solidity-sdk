@@ -194,6 +194,10 @@ both encodings computed off-chain.
 carried `value` reports `0x2ea5ee1d`, under the same `0x82b35a01` core ID. Probe for the batch ID
 that matches the submission layout you send.
 
+`TreeSubmission` also gained `inputsHash` in v0.3.0, so the `IGasKillerNested` ID moved from
+`0x78481874` (v0.2.0) to `0xcca9d500`. A router that probes for the old ID treats a v0.3.0 nested
+consumer as non-nested and won't plan trees for it.
+
 The ID didn't move when the digest started binding the value, so among `0x82b35a01` consumers it
 can't tell one that binds the value from one that accepts a value-bearing signature with any
 `msg.value`. Consumers that bind it also report `IGasKillerValueBound` (`0xec81296d` from v0.3.0,

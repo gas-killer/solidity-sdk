@@ -13,7 +13,7 @@ import {ISlashPenalty} from "./ISlashPenalty.sol";
 /// @param targetFunction  the selector the digest names.
 /// @param inputsHash      the inputs commitment the digest names, exactly as signed.
 /// @param storageUpdates  the signed program.
-/// @param value           the `msg.value` the digest binds (zero for the six-field encoding).
+/// @param value           the `msg.value` the digest binds (zero for the no-ETH encoding).
 /// @param s               aggregate Schnorr response scalar.
 /// @param Raddr           aggregate nonce address `address(R)`.
 /// @param nonSigners      operators in the set at `refBlock` that did not sign, ascending.

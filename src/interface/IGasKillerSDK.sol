@@ -32,7 +32,8 @@ interface IGasKillerSDK is IERC165 {
     /// @param storageUpdates The storage updates to verify and apply
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
-    /// @param inputsHash Commitment to the traced caller, anchor block and calldata
+    /// @param inputsHash Commitment to the traced caller, anchor block, calldata, gas limits and
+    ///        EIP-7702 authorizations
     ///        (`TransitionDigest.inputsHash`). Must not be zero (`MissingInputsHash`); otherwise
     ///        opaque on-chain. It lets a wrong transition be re-executed and attributed to its
     ///        signers (`GasKillerSlasher`).

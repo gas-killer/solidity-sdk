@@ -25,7 +25,8 @@ import {ISchnorrStakeRegistry} from "./interface/ISchnorrStakeRegistry.sol";
 ///      `value` wei, where `VERSION` is `TransitionDigest.VERSION` (see `TransitionDigest`). It is independent of the signature scheme, so the off-chain
 ///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
 ///
-///      `inputsHash` commits the quorum to the caller, anchor block and full calldata it traced.
+///      `inputsHash` commits the quorum to the inputs it traced: caller, anchor block, full calldata,
+///      gas limits and EIP-7702 authorizations (see `TransitionDigest.inputsHash` for the preimage).
 ///      Settlement checks only that it isn't zero, so a signer that leaves it unset fails loudly
 ///      instead of settling a transition nobody could ever re-execute. Otherwise it is opaque; it
 ///      exists so a wrong transition can later be re-executed from its signed inputs and
