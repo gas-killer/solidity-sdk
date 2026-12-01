@@ -342,7 +342,10 @@ the registry owner. `setSlasher(address(0))` turns slashing off.
 
 **Not yet covered**, in rough order of what to do next:
 
-- Slashing operators by their own partial signatures rather than the whole signing quorum.
+- Recording each operator's own commitment and partial signature. A slash today is all-or-none
+  across a signature's signers: every signer of a bad digest is slashed together (a signer whose
+  key was stolen can't be spared), a shared bug or bad RPC isn't told apart from malice, and an
+  operator that commits wrong digests that never gather a signature leaves no evidence.
 - A veto window between a slash being proposed and applied.
 - An economic penalty: a bond vault or an EigenLayer `AllocationManager` adapter behind
   `ISlashPenalty`.
