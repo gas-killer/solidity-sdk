@@ -95,9 +95,13 @@ interface IGasKillerSDKBatch {
 /// @dev `type(IGasKillerSDK).interfaceId` didn't move when the digest started binding the value,
 ///      so this ID is what tells such a consumer apart from one built on an older SDK, which
 ///      accepts a value-bearing signature with any `msg.value`. Single-function, so the ID is the
-///      `getMessageHashWithValue` selector. The `IGasKillerSDK` ID did move later, when
-///      `verifyAndUpdate` stopped taking the digest, and every consumer that reports the new ID
-///      binds the value and reports this one too.
+///      `getMessageHashWithValue` selector. The `IGasKillerSDK` ID did move later, twice: to
+///      `0x57a9b002` in v0.2.0, when `verifyAndUpdate` stopped taking the digest, and to
+///      `0xe7de2554` in v0.3.0, when the digest started binding `inputsHash`. Every consumer that
+///      reports either binds the value and reports this interface too.
+///
+///      This ID moved in v0.3.0 as well, because `getMessageHashWithValue` gained `inputsHash`:
+///      it is `0xec81296d` from v0.3.0 and `0x0fd29ece` before. Probe for both.
 interface IGasKillerValueBound {
     /// @notice The digest the quorum signs for a transition settled with `value` wei.
     function getMessageHashWithValue(
@@ -377,8 +381,9 @@ library StorageGuard {
 ///        The hash lets a challenger tell a reorged anchor (no fault) apart from a wrong trace.
 ///      - `calldata` is the full calldata, selector included.
 ///
-///      Settlement treats `inputsHash` as opaque: nothing about it is checked on-chain until a
-///      slashing authority presents its preimage.
+///      Settlement checks only that `inputsHash` isn't zero, so a signer that forgets it fails
+///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
+///      its preimage, or slashes the signers of one that no honest trace opens.
 library TransitionDigest {
     /// @notice The commitment to a transition's execution inputs.
     function inputsHash(address caller, uint256 anchorBlockNumber, bytes32 anchorBlockHash, bytes32 calldataHash)
@@ -572,8 +577,9 @@ interface IGasKillerSDK is IERC165 {
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
     /// @param inputsHash Commitment to the traced caller, anchor block and calldata
-    ///        (`TransitionDigest.inputsHash`). Opaque on-chain; it lets a wrong transition be
-    ///        re-executed and attributed to its signers (`GasKillerSlasher`).
+    ///        (`TransitionDigest.inputsHash`). Must not be zero (`MissingInputsHash`); otherwise
+    ///        opaque on-chain. It lets a wrong transition be re-executed and attributed to its
+    ///        signers (`GasKillerSlasher`).
     /// @param s Aggregate Schnorr response scalar
     /// @param Raddr Aggregate nonce address `address(R)`
     /// @param nonSigners Operators that did not sign, in strictly ascending order
@@ -1471,8 +1477,10 @@ library StateChangeHandlerLib {
 ///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
 ///
 ///      `inputsHash` commits the quorum to the caller, anchor block and full calldata it traced.
-///      Settlement treats it as opaque; it exists so a wrong transition can later be re-executed
-///      from its signed inputs and attributed to the operators who signed it.
+///      Settlement checks only that it isn't zero, so a signer that leaves it unset fails loudly
+///      instead of settling a transition nobody could ever re-execute. Otherwise it is opaque; it
+///      exists so a wrong transition can later be re-executed from its signed inputs and
+///      attributed to the operators who signed it (see `GasKillerSlasher`).
 ///
 ///      Binding the value is what makes inbound ETH safe: a tracked function that credits
 ///      `msg.value` replays as plain `STORE` updates, so without it anyone could settle a
@@ -1589,6 +1597,7 @@ abstract contract GasKillerSDK is
     error FutureBlockNumber();
     error StaleBlockNumber();
     error InvalidTransitionIndex();
+    error MissingInputsHash();
     error InvalidQuorumSignature();
     error EmptyBatch();
     error InsufficientBatchValue(uint256 sent, uint256 required);
@@ -1631,6 +1640,7 @@ abstract contract GasKillerSDK is
         address Raddr,
         address[] calldata nonSigners
     ) external payable guardTransition {
+        require(inputsHash != bytes32(0), MissingInputsHash());
         _verifyTransition(
             referenceBlockNumber,
             transitionIndex,
@@ -1691,6 +1701,7 @@ abstract contract GasKillerSDK is
             TaskSubmission calldata sub = submissions[i];
             // Already settled (e.g. front-run or redelivered) → skip, don't poison the batch.
             if (sub.transitionIndex + 1 <= stateTransitionCount()) continue;
+            require(sub.inputsHash != bytes32(0), MissingInputsHash());
             required += sub.value;
             // What later items and any surplus brought: this item's trace didn't see it, and it
             // may not spend it.

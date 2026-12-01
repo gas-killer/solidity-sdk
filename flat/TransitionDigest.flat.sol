@@ -22,8 +22,9 @@ pragma solidity ^0.8.27;
 ///        The hash lets a challenger tell a reorged anchor (no fault) apart from a wrong trace.
 ///      - `calldata` is the full calldata, selector included.
 ///
-///      Settlement treats `inputsHash` as opaque: nothing about it is checked on-chain until a
-///      slashing authority presents its preimage.
+///      Settlement checks only that `inputsHash` isn't zero, so a signer that forgets it fails
+///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
+///      its preimage, or slashes the signers of one that no honest trace opens.
 library TransitionDigest {
     /// @notice The commitment to a transition's execution inputs.
     function inputsHash(address caller, uint256 anchorBlockNumber, bytes32 anchorBlockHash, bytes32 calldataHash)
