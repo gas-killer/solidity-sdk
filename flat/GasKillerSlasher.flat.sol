@@ -188,9 +188,17 @@ library Secp256k1 {
 ///         `NestedFrames.rootLeaf` and `GasKillerSlasher` so the three can never drift apart.
 ///
 /// @dev The digest is
-///      `sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputsHash, storageUpdates))`
+///      `sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputsHash, storageUpdates))`
 ///      for a transition settled with no ETH, and the same with `value` appended for one settled
-///      with `value` wei. The two encodings cannot collide because their heads differ in length.
+///      with `value` wei.
+///
+///      `VERSION` keeps these apart from every earlier encoding. Without it, the no-ETH head here
+///      (six words) is as long as v0.2.0's with-ETH head, and the two are byte-identical when
+///      `inputsHash` and the old `value` are both `0xc0`, the `storageUpdates` offset: a v0.2.0
+///      signature over a 192-wei transition would settle here with no ETH. No earlier encoding
+///      starts with a word equal to `VERSION`, since each starts with a transition index. The two
+///      encodings here can't collide with each other: their heads differ in length, so the word
+///      after `inputsHash` is `0xe0` in one and `0x100` in the other.
 ///
 ///      `inputsHash` commits the quorum to the inputs it executed, so a signed transition can be
 ///      re-executed by anyone holding the preimage and, if the result differs, attributed to its
@@ -206,6 +214,9 @@ library Secp256k1 {
 ///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
 ///      its preimage, or slashes the signers of one that no honest trace opens.
 library TransitionDigest {
+    /// @notice First word of every digest: `keccak256("gas-killer/transition-digest/v0.3.0")`.
+    bytes32 internal constant VERSION = 0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4;
+
     /// @notice The commitment to a transition's execution inputs.
     function inputsHash(address caller, uint256 anchorBlockNumber, bytes32 anchorBlockHash, bytes32 calldataHash)
         internal
@@ -226,9 +237,10 @@ library TransitionDigest {
         uint256 value
     ) internal pure returns (bytes32) {
         if (value == 0) {
-            return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
         }
-        return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
     }
 
     /// @notice The digest, for `storageUpdates` held in memory. Byte-identical to `digestCalldata`.
@@ -242,9 +254,10 @@ library TransitionDigest {
         uint256 value
     ) internal pure returns (bytes32) {
         if (value == 0) {
-            return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
         }
-        return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
     }
 }
 
@@ -295,15 +308,23 @@ struct TracedInputs {
 ///
 ///      1. The digest is rebuilt from the evidence with `TransitionDigest`, the signed
 ///         `inputsHash` included.
-///      2. `accused ∪ nonSigners` must be exactly the operator set at `refBlock`: the lists are
+///      2. `accused ∪ nonSigners` must cover the operator set at `refBlock`: the lists are
 ///         strictly ascending and disjoint, and their keys sum to the registry's checkpointed
-///         `X_all` at `refBlock`. Proof of possession at registration rules out keys built to
-///         cancel each other, so a matching sum means matching sets.
+///         `X_all` at `refBlock`.
 ///      3. The signature must verify against `Σ accused`, the aggregate of the signers.
 ///
-///      So the authority can only slash operators whose key is in a valid signature over the
-///      digest it presents; it cannot name an operator who did not sign. It is trusted only on
-///      the question of fraud. No threshold is checked: signing a fraudulent digest is the
+///      A matching sum doesn't always mean matching sets. Proof of possession at registration
+///      means every key's secret is known to whoever registered it, so no one can register a key
+///      built from an honest operator's key. But operators who collude can register a key that
+///      is a sum of their own (`K3 = K1 + K2`, with the PoP signed by `sk1 + sk2`). A signature
+///      under `K3` then verifies against `{K1, K2}` as well, and the slasher accepts either
+///      breakdown. So every accused key is controlled by the signers, and an honest operator
+///      who didn't sign can't be named. But one call may not reach the whole colluding group:
+///      slash each breakdown separately. `slashedFor` is per operator, so the later calls go
+///      through.
+///
+///      So the authority can only slash operators whose secret is in a valid signature over the
+///      digest it presents. It is trusted only on the question of fraud. No threshold is checked: signing a fraudulent digest is the
 ///      offense, whether or not it ever settled.
 ///
 ///      There are two offenses:

@@ -8,9 +8,17 @@ pragma solidity ^0.8.27;
 ///         `NestedFrames.rootLeaf` and `GasKillerSlasher` so the three can never drift apart.
 ///
 /// @dev The digest is
-///      `sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputsHash, storageUpdates))`
+///      `sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputsHash, storageUpdates))`
 ///      for a transition settled with no ETH, and the same with `value` appended for one settled
-///      with `value` wei. The two encodings cannot collide because their heads differ in length.
+///      with `value` wei.
+///
+///      `VERSION` keeps these apart from every earlier encoding. Without it, the no-ETH head here
+///      (six words) is as long as v0.2.0's with-ETH head, and the two are byte-identical when
+///      `inputsHash` and the old `value` are both `0xc0`, the `storageUpdates` offset: a v0.2.0
+///      signature over a 192-wei transition would settle here with no ETH. No earlier encoding
+///      starts with a word equal to `VERSION`, since each starts with a transition index. The two
+///      encodings here can't collide with each other: their heads differ in length, so the word
+///      after `inputsHash` is `0xe0` in one and `0x100` in the other.
 ///
 ///      `inputsHash` commits the quorum to the inputs it executed, so a signed transition can be
 ///      re-executed by anyone holding the preimage and, if the result differs, attributed to its
@@ -26,6 +34,9 @@ pragma solidity ^0.8.27;
 ///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
 ///      its preimage, or slashes the signers of one that no honest trace opens.
 library TransitionDigest {
+    /// @notice First word of every digest: `keccak256("gas-killer/transition-digest/v0.3.0")`.
+    bytes32 internal constant VERSION = 0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4;
+
     /// @notice The commitment to a transition's execution inputs.
     function inputsHash(address caller, uint256 anchorBlockNumber, bytes32 anchorBlockHash, bytes32 calldataHash)
         internal
@@ -46,9 +57,10 @@ library TransitionDigest {
         uint256 value
     ) internal pure returns (bytes32) {
         if (value == 0) {
-            return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
         }
-        return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
     }
 
     /// @notice The digest, for `storageUpdates` held in memory. Byte-identical to `digestCalldata`.
@@ -62,8 +74,9 @@ library TransitionDigest {
         uint256 value
     ) internal pure returns (bytes32) {
         if (value == 0) {
-            return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
         }
-        return sha256(abi.encode(transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
     }
 }
