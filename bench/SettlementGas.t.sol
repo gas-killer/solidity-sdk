@@ -7,6 +7,7 @@ import {ISchnorrStakeRegistry} from "../src/interface/ISchnorrStakeRegistry.sol"
 import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {TaskSubmission} from "../src/interface/IGasKillerSDKBatch.sol";
 import {StorageGuard} from "../src/libraries/StorageGuard.sol";
+import {TEST_INPUTS} from "../test/utils/TestInputs.sol";
 
 contract AcceptAll is ISchnorrStakeRegistry {
     function isValidSignature(bytes32, uint256, address, address[] calldata, uint256) external pure returns (bool) {
@@ -112,7 +113,7 @@ contract SettlementGasTest is Test {
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, bytes32(0), 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -150,14 +151,7 @@ contract SettlementGasTest is Test {
             a[1] = abi.encode(bytes32(i + 1), bytes32(i + 1));
             bytes memory updates = abi.encode(t, a);
             subs[i] = TaskSubmission(
-                uint32(block.number - 1),
-                updates,
-                i,
-                FN, bytes32(0),
-                1,
-                address(1),
-                new address[](0),
-                0
+                uint32(block.number - 1), updates, i, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
             );
         }
         uint256 g = gasleft();

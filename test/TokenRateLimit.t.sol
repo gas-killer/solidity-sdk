@@ -12,6 +12,7 @@ import {StorageGuard} from "../src/libraries/StorageGuard.sol";
 import {TokenRateLimit} from "../src/libraries/TokenRateLimit.sol";
 import {AcceptingRegistry} from "./GasKillerSDKProtectedStorage.t.sol";
 import {MintableToken} from "./GasKillerSDKCallPolicy.t.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// Moves tokens with an allowance it holds: a router pulling during a signed `CALL`.
 contract Puller {
@@ -266,7 +267,7 @@ contract TokenRateLimitTest is Test {
         bytes memory updates = _encode(p);
         uint256 ti = v.stateTransitionCount();
         if (revertData.length != 0) vm.expectRevert(revertData);
-        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
+        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, TEST_INPUTS, 1, address(1), new address[](0));
     }
 
     function _send(uint256 amount, bytes memory revertData) internal {
@@ -620,7 +621,7 @@ contract TokenRateLimitTest is Test {
             _transfer(p, token, ATTACKER, 60);
             bytes memory updates = _encode(p);
             subs[i] = TaskSubmission(
-                uint32(block.number - 1), updates, i, FN, bytes32(0), 1, address(1), new address[](0), 0
+                uint32(block.number - 1), updates, i, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
             );
         }
         vm.expectRevert(_exceeded(60, 40));

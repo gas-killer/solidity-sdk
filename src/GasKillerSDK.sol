@@ -26,8 +26,10 @@ import {ISchnorrStakeRegistry} from "./interface/ISchnorrStakeRegistry.sol";
 ///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
 ///
 ///      `inputsHash` commits the quorum to the caller, anchor block and full calldata it traced.
-///      Settlement treats it as opaque; it exists so a wrong transition can later be re-executed
-///      from its signed inputs and attributed to the operators who signed it.
+///      Settlement checks only that it isn't zero, so a signer that leaves it unset fails loudly
+///      instead of settling a transition nobody could ever re-execute. Otherwise it is opaque; it
+///      exists so a wrong transition can later be re-executed from its signed inputs and
+///      attributed to the operators who signed it (see `GasKillerSlasher`).
 ///
 ///      Binding the value is what makes inbound ETH safe: a tracked function that credits
 ///      `msg.value` replays as plain `STORE` updates, so without it anyone could settle a
@@ -144,6 +146,7 @@ abstract contract GasKillerSDK is
     error FutureBlockNumber();
     error StaleBlockNumber();
     error InvalidTransitionIndex();
+    error MissingInputsHash();
     error InvalidQuorumSignature();
     error EmptyBatch();
     error InsufficientBatchValue(uint256 sent, uint256 required);
@@ -186,6 +189,7 @@ abstract contract GasKillerSDK is
         address Raddr,
         address[] calldata nonSigners
     ) external payable guardTransition {
+        require(inputsHash != bytes32(0), MissingInputsHash());
         _verifyTransition(
             referenceBlockNumber,
             transitionIndex,
@@ -246,6 +250,7 @@ abstract contract GasKillerSDK is
             TaskSubmission calldata sub = submissions[i];
             // Already settled (e.g. front-run or redelivered) → skip, don't poison the batch.
             if (sub.transitionIndex + 1 <= stateTransitionCount()) continue;
+            require(sub.inputsHash != bytes32(0), MissingInputsHash());
             required += sub.value;
             // What later items and any surplus brought: this item's trace didn't see it, and it
             // may not spend it.

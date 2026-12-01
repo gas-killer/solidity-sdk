@@ -7,6 +7,7 @@ import {ReentrantObserver} from "../../src/examples/reentrant-checkpoint/Reentra
 import {ReentrantCheckpointFactory} from "../../src/examples/reentrant-checkpoint/ReentrantCheckpointFactory.sol";
 import {ISchnorrStakeRegistry} from "../../src/interface/ISchnorrStakeRegistry.sol";
 import {StateUpdateType, StateChangeHandlerLib} from "../../src/StateChangeHandlerLib.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// Registry stub that approves any signature — this suite exercises the
 /// state-application + re-entrancy behavior, not signature verification (covered in
@@ -69,7 +70,7 @@ contract ReentrantCheckpointTest is Test {
             program,
             transitionIndex,
             ReentrantCheckpoint.advance.selector,
-            bytes32(0),
+            TEST_INPUTS,
             1,
             address(0x1234),
             none
@@ -130,7 +131,7 @@ contract ReentrantCheckpointTest is Test {
             program,
             0,
             ReentrantCheckpoint.advance.selector,
-            bytes32(0),
+            TEST_INPUTS,
             1,
             address(0x1234),
             none
@@ -168,7 +169,7 @@ contract ReentrantCheckpointTest is Test {
             program,
             0,
             ReentrantCheckpoint.advance.selector,
-            bytes32(0),
+            TEST_INPUTS,
             1,
             address(0x1234),
             none

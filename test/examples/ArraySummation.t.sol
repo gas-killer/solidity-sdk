@@ -9,6 +9,7 @@ import {ISchnorrStakeRegistry} from "../../src/interface/ISchnorrStakeRegistry.s
 import {IGasKillerSDK} from "../../src/interface/IGasKillerSDK.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {StateUpdateType} from "../../src/StateChangeHandlerLib.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// A registry stub that returns a settable verdict (same pattern as
 /// `GasKillerSDK.t.sol`), so the example contract's `verifyAndUpdate` flow can be
@@ -94,7 +95,7 @@ contract ArraySummationTest is Test {
         bytes4 fn = ArraySummation.sum.selector;
         address[] memory none = new address[](0);
 
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, bytes32(0), 1, address(0x1234), none);
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, TEST_INPUTS, 1, address(0x1234), none);
 
         assertEq(target.currentSum(), 1352, "STORE not applied to currentSum");
         assertEq(target.stateTransitionCount(), ti + 1, "transition not tracked");

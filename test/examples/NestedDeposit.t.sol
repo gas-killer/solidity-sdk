@@ -12,6 +12,7 @@ import {DepositVault} from "../../src/examples/nested-deposit/DepositVault.sol";
 import {HashChain} from "../../src/examples/HashChain.sol";
 import {SchnorrSigner} from "../utils/SchnorrSigner.sol";
 import {NestedTreeBuilder} from "../utils/NestedTreeBuilder.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// A gateway that may forward at most half a deposit per program.
 contract CappedGateway is DepositGateway {
@@ -218,7 +219,7 @@ contract NestedDepositTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             DepositGateway.deposit.selector,
-            bytes32(0),
+            TEST_INPUTS,
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

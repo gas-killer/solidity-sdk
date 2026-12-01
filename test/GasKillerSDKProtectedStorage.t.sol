@@ -8,6 +8,7 @@ import {TaskSubmission} from "../src/interface/IGasKillerSDKBatch.sol";
 import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {StorageGuard} from "../src/libraries/StorageGuard.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// Accepts every signature, so these tests exercise what settlement does with a program the
 /// quorum signed, including a malicious one.
@@ -284,7 +285,7 @@ contract GasKillerSDKProtectedStorageTest is Test {
         bytes memory updates = _encode(p);
         uint256 ti = target.stateTransitionCount();
         if (revertData.length != 0) vm.expectRevert(revertData);
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, TEST_INPUTS, 1, address(1), new address[](0));
     }
 
     function _ownerSlot(address owner_, uint96 nonce_) internal pure returns (bytes32) {
@@ -595,7 +596,7 @@ contract GasKillerSDKProtectedStorageTest is Test {
             _store(p, bytes32(0), _ownerSlot(ATTACKER, uint96(i)));
             bytes memory updates = _encode(p);
             subs[i] = TaskSubmission(
-                uint32(block.number - 1), updates, i, FN, bytes32(0), 1, address(1), new address[](0), 0
+                uint32(block.number - 1), updates, i, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
             );
         }
         open.verifyAndUpdateBatch(subs);
@@ -698,7 +699,7 @@ contract GasKillerSDKProtectedStorageTest is Test {
             _store(p, bytes32(uint256(1)), bytes32(i + 1));
             bytes memory updates = _encode(p);
             subs[i] = TaskSubmission(
-                uint32(block.number - 1), updates, n, FN, bytes32(0), 1, address(1), new address[](0), 0
+                uint32(block.number - 1), updates, n, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
             );
         }
         d.verifyAndUpdateBatch(subs);
@@ -718,7 +719,7 @@ contract GasKillerSDKProtectedStorageTest is Test {
             else _store(p, bytes32(0), _ownerSlot(ATTACKER, 0));
             bytes memory updates = _encode(p);
             subs[i] = TaskSubmission(
-                uint32(block.number - 1), updates, i, FN, bytes32(0), 1, address(1), new address[](0), 0
+                uint32(block.number - 1), updates, i, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
             );
         }
         vm.expectRevert(_rejection(1, bytes32(0)));

@@ -12,6 +12,7 @@ import {IGasKillerNested} from "../src/interface/IGasKillerNested.sol";
 import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {AcceptingRegistry} from "./GasKillerSDKProtectedStorage.t.sol";
 import {MintableToken} from "./GasKillerSDKCallPolicy.t.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// May `transfer` its token and send plain ETH to its payee, call `ping` on itself, and nothing
 /// else. Deployments are allowed only if set at construction.
@@ -130,7 +131,7 @@ contract GasKillerCallAllowListTest is Test {
         (types[1], args[1]) = (kind, arg);
         bytes memory updates = abi.encode(types, args);
         if (revertData.length != 0) vm.expectRevert(revertData);
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, TEST_INPUTS, 1, address(1), new address[](0));
     }
 
     function _call(GasKillerSDK target, address to, uint256 value, bytes memory data, bytes memory revertData)

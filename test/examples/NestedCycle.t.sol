@@ -12,6 +12,7 @@ import {HashChain} from "../../src/examples/HashChain.sol";
 import {SchnorrSigner} from "../utils/SchnorrSigner.sol";
 import {NestedTreeBuilder} from "../utils/NestedTreeBuilder.sol";
 import {StorageGuard} from "../../src/libraries/StorageGuard.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// Called from inside the re-entered root frame. Mirrors `CycleRoot.finish`'s native check,
 /// which never runs on replay: the re-entered frame must see the counter `start` already wrote
@@ -300,7 +301,7 @@ contract NestedCycleTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             CycleRoot.start.selector,
-            bytes32(0),
+            TEST_INPUTS,
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

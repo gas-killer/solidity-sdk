@@ -10,6 +10,7 @@ import {IGasKillerValueBound} from "../src/interface/IGasKillerValueBound.sol";
 import {IGasKillerSDKBatch, TaskSubmission} from "../src/interface/IGasKillerSDKBatch.sol";
 import {ISchnorrStakeRegistry} from "../src/interface/ISchnorrStakeRegistry.sol";
 import {StateChangeHandlerLib, StateUpdateType} from "../src/StateChangeHandlerLib.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// Registry stub with a settable verdict — the guard/latch/batch control flow under test
 /// is independent of real signature verification (covered in SchnorrStakeRegistry.t.sol).
@@ -88,7 +89,7 @@ contract ReentrantAttacker {
         sawInTransition = sdk.inTransition();
         address[] memory none = new address[](0);
         try sdk.verifyAndUpdate(
-            refBlock, storageUpdates, transitionIndex, targetFunction, bytes32(0), 1, address(0x1), none
+            refBlock, storageUpdates, transitionIndex, targetFunction, TEST_INPUTS, 1, address(0x1), none
         ) {
             reentrySucceeded = true;
         } catch (bytes memory reason) {
@@ -105,7 +106,7 @@ contract ReentrantAttacker {
             storageUpdates: storageUpdates,
             transitionIndex: transitionIndex,
             targetFunction: targetFunction,
-            inputsHash: bytes32(0),
+            inputsHash: TEST_INPUTS,
             s: 1,
             Raddr: address(0x1),
             nonSigners: new address[](0),
@@ -169,7 +170,7 @@ contract ReenteringAssembler {
             next.storageUpdates,
             next.transitionIndex,
             next.targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             next.s,
             next.Raddr,
             next.nonSigners
@@ -224,7 +225,7 @@ contract GasKillerSDKHardeningTest is Test {
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates) internal view returns (bytes32) {
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, bytes32(0), updates));
+        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates));
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates, uint256 value)
@@ -233,7 +234,7 @@ contract GasKillerSDKHardeningTest is Test {
         returns (bytes32)
     {
         if (value == 0) return _digest(transitionIndex, targetFn, updates);
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, bytes32(0), updates, value));
+        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates, value));
     }
 
     function _submission(uint256 transitionIndex, bytes memory updates) internal view returns (TaskSubmission memory) {
@@ -252,7 +253,7 @@ contract GasKillerSDKHardeningTest is Test {
             storageUpdates: updates,
             transitionIndex: transitionIndex,
             targetFunction: fn,
-            inputsHash: bytes32(0),
+            inputsHash: TEST_INPUTS,
             s: 1,
             Raddr: address(0x1234),
             nonSigners: new address[](0),
@@ -277,7 +278,7 @@ contract GasKillerSDKHardeningTest is Test {
             sub.storageUpdates,
             sub.transitionIndex,
             sub.targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             sub.s,
             sub.Raddr,
             sub.nonSigners
@@ -305,7 +306,7 @@ contract GasKillerSDKHardeningTest is Test {
         attacker.stage(uint32(block.number - 1), innerUpdates, 1, fn);
 
         address[] memory none = new address[](0);
-        sdk.verifyAndUpdate(uint32(block.number - 1), outerUpdates, 0, fn, bytes32(0), 1, address(0x1234), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), outerUpdates, 0, fn, TEST_INPUTS, 1, address(0x1234), none);
 
         assertTrue(attacker.sawInTransition(), "latch visible mid-transition");
         assertFalse(attacker.reentrySucceeded(), "re-entry must not succeed");
@@ -331,7 +332,7 @@ contract GasKillerSDKHardeningTest is Test {
         attacker.stage(uint32(block.number - 1), innerUpdates, 1, fn);
 
         address[] memory none = new address[](0);
-        sdk.verifyAndUpdate(uint32(block.number - 1), outerUpdates, 0, fn, bytes32(0), 1, address(0x1234), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), outerUpdates, 0, fn, TEST_INPUTS, 1, address(0x1234), none);
 
         assertFalse(attacker.reentrySucceeded(), "batch re-entry must not succeed");
         assertEq(
@@ -363,7 +364,7 @@ contract GasKillerSDKHardeningTest is Test {
             storageUpdates: outerUpdates,
             transitionIndex: 0,
             targetFunction: fn,
-            inputsHash: bytes32(0),
+            inputsHash: TEST_INPUTS,
             s: 1,
             Raddr: address(0x1234),
             nonSigners: new address[](0),
@@ -387,13 +388,13 @@ contract GasKillerSDKHardeningTest is Test {
         bytes memory updates0 = _storeUpdate(bytes32(0), bytes32(uint256(1)));
         TaskSubmission memory s0 = _submission(0, updates0);
         sdk.verifyAndUpdate(
-            s0.referenceBlockNumber, s0.storageUpdates, 0, s0.targetFunction, bytes32(0), s0.s, s0.Raddr, s0.nonSigners
+            s0.referenceBlockNumber, s0.storageUpdates, 0, s0.targetFunction, TEST_INPUTS, s0.s, s0.Raddr, s0.nonSigners
         );
 
         bytes memory updates1 = _storeUpdate(bytes32(0), bytes32(uint256(2)));
         TaskSubmission memory s1 = _submission(1, updates1);
         sdk.verifyAndUpdate(
-            s1.referenceBlockNumber, s1.storageUpdates, 1, s1.targetFunction, bytes32(0), s1.s, s1.Raddr, s1.nonSigners
+            s1.referenceBlockNumber, s1.storageUpdates, 1, s1.targetFunction, TEST_INPUTS, s1.s, s1.Raddr, s1.nonSigners
         );
 
         assertEq(sdk.value(), 2);
@@ -416,7 +417,7 @@ contract GasKillerSDKHardeningTest is Test {
 
         assertFalse(sdk.inTransition(), "latch down before");
         address[] memory none = new address[](0);
-        sdk.verifyAndUpdate(uint32(block.number - 1), updates, 0, fn, bytes32(0), 1, address(0x1234), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), updates, 0, fn, TEST_INPUTS, 1, address(0x1234), none);
 
         assertTrue(reader.sawInTransition(), "reader saw the latch up mid-transition");
         assertEq(reader.sawTransitionCount(), 1, "counter already bumped mid-transition (why the latch exists)");
@@ -440,7 +441,7 @@ contract GasKillerSDKHardeningTest is Test {
             sub.storageUpdates,
             sub.transitionIndex,
             sub.targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             sub.s,
             sub.Raddr,
             sub.nonSigners
@@ -470,7 +471,7 @@ contract GasKillerSDKHardeningTest is Test {
             sub.storageUpdates,
             sub.transitionIndex,
             sub.targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             sub.s,
             sub.Raddr,
             sub.nonSigners
@@ -529,7 +530,7 @@ contract GasKillerSDKHardeningTest is Test {
             subs[0].storageUpdates,
             subs[0].transitionIndex,
             subs[0].targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             subs[0].s,
             subs[0].Raddr,
             subs[0].nonSigners
@@ -622,6 +623,26 @@ contract GasKillerSDKHardeningTest is Test {
         vm.expectRevert(GasKillerSDK.InvalidQuorumSignature.selector);
         sdk.verifyAndUpdateBatch(subs);
         assertEq(sdk.stateTransitionCount(), 0);
+    }
+
+    /// A zero `inputsHash` would settle a transition nobody can ever re-execute or slash, so it
+    /// fails loudly instead, before any other check.
+    function test_verifyAndUpdate_rejectsZeroInputsHash() public {
+        bytes memory updates = _storeUpdate(bytes32(0), bytes32(uint256(11)));
+        vm.expectRevert(GasKillerSDK.MissingInputsHash.selector);
+        sdk.verifyAndUpdate(
+            uint32(block.number), updates, 7, bytes4(0x12345678), bytes32(0), 1, address(1), new address[](0)
+        );
+    }
+
+    function test_batch_rejectsZeroInputsHash() public {
+        TaskSubmission[] memory subs = new TaskSubmission[](2);
+        subs[0] = _submission(0, _storeUpdate(bytes32(0), bytes32(uint256(11))));
+        subs[1] = _submission(1, _storeUpdate(bytes32(0), bytes32(uint256(22))));
+        subs[1].inputsHash = bytes32(0);
+        vm.expectRevert(GasKillerSDK.MissingInputsHash.selector);
+        sdk.verifyAndUpdateBatch(subs);
+        assertEq(sdk.stateTransitionCount(), 0, "whole batch rolled back");
     }
 
     function test_batch_revertsOnEmpty() public {
@@ -793,12 +814,12 @@ contract GasKillerSDKHardeningTest is Test {
     function test_digestEncodings() public view {
         bytes memory updates = _storeUpdate(bytes32(0), bytes32(uint256(7)));
         bytes4 fn = bytes4(keccak256("set()"));
-        bytes32 zero = sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, bytes32(0), updates));
-        assertEq(sdk.getMessageHash(3, fn, bytes32(0), updates), zero, "zero-value digest");
-        assertEq(sdk.getMessageHashWithValue(3, fn, bytes32(0), updates, 0), zero, "explicit zero matches");
+        bytes32 zero = sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, TEST_INPUTS, updates));
+        assertEq(sdk.getMessageHash(3, fn, TEST_INPUTS, updates), zero, "zero-value digest");
+        assertEq(sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 0), zero, "explicit zero matches");
         assertEq(
-            sdk.getMessageHashWithValue(3, fn, bytes32(0), updates, 5),
-            sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, bytes32(0), updates, uint256(5))),
+            sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 5),
+            sha256(abi.encode(uint256(3), block.chainid, address(sdk), fn, TEST_INPUTS, updates, uint256(5))),
             "valued digest appends the value"
         );
     }
@@ -808,12 +829,12 @@ contract GasKillerSDKHardeningTest is Test {
     function test_digestBindsChainId() public {
         bytes memory updates = _storeUpdate(bytes32(0), bytes32(uint256(7)));
         bytes4 fn = bytes4(keccak256("set()"));
-        bytes32 here = sdk.getMessageHash(3, fn, bytes32(0), updates);
-        bytes32 hereValued = sdk.getMessageHashWithValue(3, fn, bytes32(0), updates, 5);
+        bytes32 here = sdk.getMessageHash(3, fn, TEST_INPUTS, updates);
+        bytes32 hereValued = sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 5);
         vm.chainId(block.chainid + 1);
-        assertTrue(sdk.getMessageHash(3, fn, bytes32(0), updates) != here, "zero-value digest binds the chain");
+        assertTrue(sdk.getMessageHash(3, fn, TEST_INPUTS, updates) != here, "zero-value digest binds the chain");
         assertTrue(
-            sdk.getMessageHashWithValue(3, fn, bytes32(0), updates, 5) != hereValued, "valued digest binds the chain"
+            sdk.getMessageHashWithValue(3, fn, TEST_INPUTS, updates, 5) != hereValued, "valued digest binds the chain"
         );
     }
 
@@ -939,7 +960,7 @@ contract GasKillerSDKHardeningTest is Test {
             sub.storageUpdates,
             sub.transitionIndex,
             sub.targetFunction,
-            bytes32(0),
+            TEST_INPUTS,
             sub.s,
             sub.Raddr,
             sub.nonSigners

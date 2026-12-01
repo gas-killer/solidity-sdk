@@ -6,7 +6,7 @@ import {SchnorrStakeRegistry} from "../src/SchnorrStakeRegistry.sol";
 import {SchnorrVerify} from "../src/libraries/SchnorrVerify.sol";
 import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 import {ISchnorrSlashingRegistry} from "../src/interface/ISchnorrSlashingRegistry.sol";
-import {GasKillerSlasher, SlashEvidence} from "../src/slashing/GasKillerSlasher.sol";
+import {GasKillerSlasher, SlashEvidence, TracedInputs} from "../src/slashing/GasKillerSlasher.sol";
 import {ISlashPenalty} from "../src/slashing/ISlashPenalty.sol";
 import {ArraySummation} from "../src/examples/array-summation/ArraySummation.sol";
 import {SchnorrSigner} from "./utils/SchnorrSigner.sol";
@@ -24,6 +24,12 @@ contract RecordingPenalty is ISlashPenalty {
 
     function lastCount() external view returns (uint256) {
         return lastOperators.length;
+    }
+}
+
+contract RevertingPenalty is ISlashPenalty {
+    function onSlash(address[] calldata, bytes32) external pure {
+        revert("no bond");
     }
 }
 
@@ -69,13 +75,13 @@ contract GasKillerSlasherTest is Test {
     // ---------------------------------------------------------------------------------------
 
     function test_slashesExactlyTheSigners() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         uint256 weightBefore = registry.totalWeight();
 
         vm.expectEmit(false, false, false, false, address(registry));
         emit SchnorrStakeRegistry.Slashed(signers[0], address(slasher));
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "ipfs://reexecution");
+        slasher.slash(e, t, signers, "ipfs://reexecution");
 
         for (uint256 i = 0; i < signers.length; ++i) {
             assertTrue(registry.isSlashed(signers[i]), "signer slashed");
@@ -87,30 +93,42 @@ contract GasKillerSlasherTest is Test {
         (,,, bool stillIn,,) = registry.operators(bystander);
         assertTrue(stillIn, "non-signer still registered");
         assertEq(registry.totalWeight(), weightBefore - 3 * WEIGHT, "signers' weight removed");
-        (bytes32 digest,) = slasher.digestOf(e);
-        assertTrue(slasher.slashedDigest(digest), "digest recorded");
+        bytes32 digest = slasher.digestOf(e);
+        for (uint256 i = 0; i < signers.length; ++i) {
+            assertTrue(slasher.slashedFor(digest, signers[i]), "recorded per signer");
+        }
+        assertFalse(slasher.slashedFor(digest, bystander), "non-signer not recorded");
     }
 
-    /// The slasher's digest is the consumer's own, for both encodings.
+    /// The slasher's digest is the consumer's own, for both encodings, and its inputs hash is
+    /// `TransitionDigest`'s.
     function test_digestMatchesConsumer() public view {
+        TracedInputs memory t = TracedInputs(CALLER, 990, keccak256("block"), CALLDATA);
         bytes32 inputs = TransitionDigest.inputsHash(CALLER, 990, keccak256("block"), keccak256(CALLDATA));
+        assertEq(slasher.inputsHashOf(t), inputs, "inputs hash");
+
         SlashEvidence memory e;
         e.target = address(consumer);
         e.transitionIndex = 3;
         e.targetFunction = FN;
+        e.inputsHash = inputs;
         e.storageUpdates = UPDATES;
-        e.caller = CALLER;
-        e.anchorBlockNumber = 990;
-        e.anchorBlockHash = keccak256("block");
-        e.callData = CALLDATA;
-
-        (bytes32 digest, bytes32 gotInputs) = slasher.digestOf(e);
-        assertEq(gotInputs, inputs, "inputs hash");
-        assertEq(digest, consumer.getMessageHash(3, FN, inputs, UPDATES), "zero-value digest");
+        assertEq(slasher.digestOf(e), consumer.getMessageHash(3, FN, inputs, UPDATES), "zero-value digest");
 
         e.value = 5;
-        (digest,) = slasher.digestOf(e);
-        assertEq(digest, consumer.getMessageHashWithValue(3, FN, inputs, UPDATES, 5), "valued digest");
+        assertEq(slasher.digestOf(e), consumer.getMessageHashWithValue(3, FN, inputs, UPDATES, 5), "valued digest");
+    }
+
+    function test_slashPublishesTheOpenedInputs() public {
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
+        bytes32 digest = slasher.digestOf(e);
+
+        vm.expectEmit(true, false, false, true, address(slasher));
+        emit GasKillerSlasher.InputsOpened(digest, CALLER, t.anchorBlockNumber, t.anchorBlockHash, keccak256(CALLDATA));
+        vm.expectEmit(true, true, true, true, address(slasher));
+        emit GasKillerSlasher.Slashed(digest, e.target, e.transitionIndex, signers, e.inputsHash, true, "uri");
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, signers, "uri");
     }
 
     function test_penaltyHookReceivesTheSigners() public {
@@ -118,11 +136,11 @@ contract GasKillerSlasherTest is Test {
         vm.prank(AUTHORITY);
         slasher.setPenalty(penalty);
 
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
 
-        (bytes32 digest,) = slasher.digestOf(e);
+        bytes32 digest = slasher.digestOf(e);
         assertEq(penalty.calls(), 1);
         assertEq(penalty.lastCount(), 3);
         assertEq(penalty.lastDigest(), digest);
@@ -132,7 +150,7 @@ contract GasKillerSlasherTest is Test {
     /// and the slash still attributes the signature through the checkpointed aggregate. An
     /// exited signer is barred from returning even though there is nothing left to eject.
     function test_attributesAgainstTheSetAtRefBlock() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
 
         vm.roll(block.number + 5);
         _register(0xE1E1);
@@ -141,7 +159,7 @@ contract GasKillerSlasherTest is Test {
         vm.roll(block.number + 5);
 
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
 
         assertTrue(registry.isSlashed(signers[1]), "exited signer marked");
         assertFalse(registry.isSlashed(_identity(0xE1E1)), "later joiner untouched");
@@ -155,29 +173,29 @@ contract GasKillerSlasherTest is Test {
     }
 
     function test_slashCancelsAnAnnouncedChange() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         registry.announceDeregister(signers[0]);
         assertEq(registry.pendingChangeCount(), 1);
 
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
         assertEq(registry.pendingChangeCount(), 0, "announcement dropped");
         assertEq(registry.nextPossibleMutationBlock(), type(uint256).max);
     }
 
     /// An operator caught twice doesn't block the second slash of the others.
     function test_alreadySlashedOperatorIsSkipped() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
 
         // A second fraudulent digest signed by the same three at the same reference block.
         e.storageUpdates = hex"bad0";
-        (bytes32 digest,) = slasher.digestOf(e);
+        bytes32 digest = slasher.digestOf(e);
         (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(signers), 7, digest);
         vm.prank(AUTHORITY);
-        slasher.slash(e, signers, "");
-        assertTrue(slasher.slashedDigest(digest));
+        slasher.slash(e, t, signers, "");
+        assertTrue(slasher.slashedFor(digest, signers[0]));
     }
 
     // ---------------------------------------------------------------------------------------
@@ -187,51 +205,123 @@ contract GasKillerSlasherTest is Test {
     /// Naming the non-signer as a signer keeps the set sums right but the signature can't verify:
     /// an operator who didn't sign can't be framed.
     function test_cannotAccuseANonSigner() public {
-        (SlashEvidence memory e,) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t,) = _evidence(_three(), _one());
         address[] memory everyone = _all();
         e.nonSigners = new address[](0);
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.InvalidSignature.selector);
-        slasher.slash(e, everyone, "");
+        slasher.slash(e, t, everyone, "");
     }
 
     function test_cannotOmitASigner() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         address[] memory two = new address[](2);
         (two[0], two[1]) = (signers[0], signers[2]);
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.SignerSetMismatch.selector);
-        slasher.slash(e, two, "");
+        slasher.slash(e, t, two, "");
     }
 
     function test_rejectsOverlappingLists() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         e.nonSigners = new address[](1);
         e.nonSigners[0] = signers[0];
         vm.prank(AUTHORITY);
         vm.expectRevert(abi.encodeWithSelector(GasKillerSlasher.NotSortedOrOverlapping.selector, signers[0]));
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
     }
 
     function test_rejectsUnsortedAccused() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         (signers[0], signers[1]) = (signers[1], signers[0]);
         vm.prank(AUTHORITY);
         vm.expectRevert(abi.encodeWithSelector(GasKillerSlasher.NotSortedOrOverlapping.selector, signers[1]));
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
     }
 
-    /// The inputs preimage is part of what was signed; presenting different inputs fails.
+    /// The preimage must open the signed commitment; presenting different inputs fails.
     function test_rejectsAPreimageThatWasNotSigned() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
-        e.callData = hex"deadbeef";
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
+        t.caller = address(0xBAD);
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.InputsMismatch.selector);
+        slasher.slash(e, t, signers, "");
+    }
+
+    /// A commitment can't be repointed either: changing `inputsHash` changes the digest.
+    function test_rejectsACommitmentThatWasNotSigned() public {
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
+        t.callData = hex"12345678ff";
+        e.inputsHash = slasher.inputsHashOf(t);
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.InvalidSignature.selector);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
+    }
+
+    /// A preimage whose selector isn't the signed `targetFunction` would publish a call that
+    /// can't be replayed against the named function, so it's refused even when the signature
+    /// over it is valid.
+    function test_rejectsCalldataForAnotherFunction() public {
+        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"deadbeef");
+        (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), slasher.inputsHashOf(t));
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.SelectorMismatch.selector);
+        slasher.slash(e, t, signers, "");
+    }
+
+    /// Calldata shorter than a selector goes with a zero `targetFunction`.
+    function test_shortCalldataNeedsAZeroSelector() public {
+        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"");
+        (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), slasher.inputsHashOf(t));
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.SelectorMismatch.selector);
+        slasher.slash(e, t, signers, "");
+
+        e.targetFunction = bytes4(0);
+        bytes32 digest = slasher.digestOf(e);
+        (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(signers), 4242, digest);
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, signers, "");
+        assertTrue(registry.isSlashed(signers[0]));
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A commitment nobody can open
+    // ---------------------------------------------------------------------------------------
+
+    /// A quorum that signs junk as `inputsHash` can't escape: the signed commitment is the
+    /// evidence, with no preimage needed.
+    function test_slashesAnUnopenableCommitment() public {
+        (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), keccak256("junk"));
+        bytes32 digest = slasher.digestOf(e);
+
+        vm.expectEmit(true, true, true, true, address(slasher));
+        emit GasKillerSlasher.Slashed(digest, e.target, e.transitionIndex, signers, keccak256("junk"), false, "uri");
+        vm.prank(AUTHORITY);
+        slasher.slashUnopened(e, signers, "uri");
+
+        for (uint256 i = 0; i < signers.length; ++i) {
+            assertTrue(registry.isSlashed(signers[i]), "signer slashed");
+        }
+        assertFalse(registry.isSlashed(e.nonSigners[0]), "non-signer untouched");
+    }
+
+    function test_unopenedSlashStillProvesTheSigners() public {
+        (SlashEvidence memory e,) = _signed(_three(), _one(), bytes32(0));
+        e.nonSigners = new address[](0);
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.InvalidSignature.selector);
+        slasher.slashUnopened(e, _all(), "");
+    }
+
+    function test_onlyAuthoritySlashesUnopened() public {
+        (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), keccak256("junk"));
+        vm.expectRevert(GasKillerSlasher.NotAuthority.selector);
+        slasher.slashUnopened(e, signers, "");
     }
 
     function test_rejectsTheWrongReferenceBlock() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         // Claim a reference block after another operator joined: the lists no longer cover the set.
         vm.roll(block.number + 1);
         _register(0xE1E1);
@@ -239,23 +329,87 @@ contract GasKillerSlasherTest is Test {
         vm.roll(block.number + 1);
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.SignerSetMismatch.selector);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
     }
 
     function test_onlyAuthoritySlashes() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         vm.expectRevert(GasKillerSlasher.NotAuthority.selector);
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
     }
 
-    function test_sameDigestSlashesOnce() public {
-        (SlashEvidence memory e, address[] memory signers) = _evidence(_three(), _one());
+    function test_sameSignersSlashOncePerDigest() public {
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         vm.startPrank(AUTHORITY);
-        slasher.slash(e, signers, "");
-        (bytes32 digest,) = slasher.digestOf(e);
+        slasher.slash(e, t, signers, "");
+        bytes32 digest = slasher.digestOf(e);
         vm.expectRevert(abi.encodeWithSelector(GasKillerSlasher.AlreadySlashed.selector, digest));
-        slasher.slash(e, signers, "");
+        slasher.slash(e, t, signers, "");
+        // A fresh signature from the same signers over the same digest changes nothing.
+        (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(signers), 99, digest);
+        vm.expectRevert(abi.encodeWithSelector(GasKillerSlasher.AlreadySlashed.selector, digest));
+        slasher.slash(e, t, signers, "");
         vm.stopPrank();
+    }
+
+    /// Another group that signed the same digest stays slashable after the first. Only the
+    /// operators not yet slashed for it are slashed again and reach the penalty.
+    function test_anotherSignerSetOfTheSameDigestIsSlashable() public {
+        RecordingPenalty penalty = new RecordingPenalty();
+        vm.prank(AUTHORITY);
+        slasher.setPenalty(penalty);
+
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory first) = _evidence(_three(), _one());
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, first, "");
+
+        // ids[0], ids[1] and ids[2] sign the same digest; ids[3] doesn't.
+        address[] memory second = new address[](3);
+        (second[0], second[1], second[2]) = (ids[0], ids[1], ids[2]);
+        e.nonSigners = new address[](1);
+        e.nonSigners[0] = ids[3];
+        bytes32 digest = slasher.digestOf(e);
+        (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(second), 777, digest);
+
+        address[] memory fresh = new address[](1);
+        fresh[0] = ids[2];
+        vm.expectEmit(true, true, true, true, address(slasher));
+        emit GasKillerSlasher.Slashed(digest, e.target, e.transitionIndex, fresh, e.inputsHash, true, "");
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, second, "");
+
+        assertTrue(registry.isSlashed(ids[2]), "second set's new signer slashed");
+        assertEq(penalty.calls(), 2);
+        assertEq(penalty.lastCount(), 1, "penalty only sees the newly slashed");
+        assertEq(penalty.lastOperators(0), ids[2]);
+    }
+
+    /// A penalty hook that reverts doesn't undo the ejection.
+    function test_revertingPenaltyDoesNotBlockTheEjection() public {
+        RevertingPenalty penalty = new RevertingPenalty();
+        vm.prank(AUTHORITY);
+        slasher.setPenalty(penalty);
+
+        (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
+        bytes32 digest = slasher.digestOf(e);
+        vm.expectEmit(true, true, false, false, address(slasher));
+        emit GasKillerSlasher.PenaltyFailed(digest, address(penalty));
+        vm.prank(AUTHORITY);
+        slasher.slash(e, t, signers, "");
+
+        for (uint256 i = 0; i < signers.length; ++i) {
+            assertTrue(registry.isSlashed(signers[i]), "ejected despite the hook");
+        }
+    }
+
+    function test_penaltyMustBeAContract() public {
+        vm.prank(AUTHORITY);
+        vm.expectRevert(GasKillerSlasher.NotAContract.selector);
+        slasher.setPenalty(ISlashPenalty(address(0xBEEF)));
+
+        vm.prank(AUTHORITY);
+        slasher.setPenalty(ISlashPenalty(address(0)));
+        assertEq(address(slasher.penalty()), address(0), "zero turns it off");
     }
 
     function test_registryOnlyTakesSlashesFromTheSlasher() public {
@@ -348,23 +502,30 @@ contract GasKillerSlasherTest is Test {
         }
     }
 
-    /// Evidence for a digest signed by `signers` at the previous block, with `nonSigners` absent.
+    /// Evidence for a digest signed by `signers` at the previous block, with `nonSigners` absent,
+    /// and the traced call that opens its `inputsHash`.
     function _evidence(address[] memory signers, address[] memory nonSigners)
+        private
+        returns (SlashEvidence memory e, TracedInputs memory t, address[] memory)
+    {
+        t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA);
+        (e,) = _signed(signers, nonSigners, slasher.inputsHashOf(t));
+        return (e, t, signers);
+    }
+
+    /// Evidence for a digest committing to `inputsHash`, signed by `signers` at the previous block.
+    function _signed(address[] memory signers, address[] memory nonSigners, bytes32 inputsHash)
         private
         returns (SlashEvidence memory e, address[] memory)
     {
         e.target = address(consumer);
         e.transitionIndex = 0;
         e.targetFunction = FN;
+        e.inputsHash = inputsHash;
         e.storageUpdates = UPDATES;
-        e.caller = CALLER;
-        e.anchorBlockNumber = block.number - 2;
-        e.anchorBlockHash = keccak256("anchor");
-        e.callData = CALLDATA;
         e.nonSigners = nonSigners;
         e.refBlock = block.number - 1;
-        (bytes32 digest,) = slasher.digestOf(e);
-        (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(signers), 4242, digest);
+        (e.s, e.Raddr) = SchnorrSigner.sign(_sumKeys(signers), 4242, slasher.digestOf(e));
         return (e, signers);
     }
 

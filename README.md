@@ -125,8 +125,9 @@ task was analyzed with:
 
 `inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata)))`
 commits the quorum to the call it traced: the `msg.sender`, the block whose state it ran against
-and the full calldata. Settlement doesn't check it; it is what lets a wrong transition be
-re-executed and its signers slashed (see [Slashing](#slashing)). All three encodings live in
+and the full calldata. Settlement checks only that it isn't zero (`MissingInputsHash`), so a
+signer that leaves it unset fails loudly. Beyond that it is opaque on-chain; it is what lets a
+wrong transition be re-executed and its signers slashed (see [Slashing](#slashing)). All three encodings live in
 `libraries/TransitionDigest.sol`, which the SDK, the nested root leaf and the slasher share.
 SDK v0.2.0 and earlier sign the same fields without `inputsHash`.
 
@@ -143,12 +144,14 @@ The settler doesn't pass the digest. `verifyAndUpdate` and each `TaskSubmission`
 signed fields, the contract rebuilds the digest from them, and the registry checks the signature
 against that. The checks run in this order:
 
-1. A `referenceBlockNumber` that isn't in the past fails with `FutureBlockNumber`, and one older
+1. A zero `inputsHash` fails with `MissingInputsHash`. In `verifyAndUpdateBatch` this comes after
+   the already-settled skip in step 3, so a skipped submission isn't checked.
+2. A `referenceBlockNumber` that isn't in the past fails with `FutureBlockNumber`, and one older
    than the stale window with `StaleBlockNumber`.
-2. A `transitionIndex` other than the next one fails with `InvalidTransitionIndex`. In
+3. A `transitionIndex` other than the next one fails with `InvalidTransitionIndex`. In
    `verifyAndUpdateBatch`, a submission whose index is already settled is skipped instead, and
    only an index above the next one reverts.
-3. The registry checks the signature. With the bundled `SchnorrStakeRegistry`, a
+4. The registry checks the signature. With the bundled `SchnorrStakeRegistry`, a
    `referenceBlockNumber` from before the last operator-set change fails with `StaleSnapshot`,
    unsorted or duplicate `nonSigners` with `NonSignersNotSorted`, and an unregistered non-signer
    with `NotRegistered`.
@@ -269,30 +272,48 @@ An operator that signs a transition the call it names would not produce can be s
 is deliberately small: a slash ejects the signers from the operator set and bars them from
 registering again. It takes no funds and does not depend on EigenLayer.
 
-**The offense** is signing a digest whose `storageUpdates` differ from what an honest trace of its
-committed inputs (`caller`, anchor block, `calldata`, the preimage of `inputsHash`) produces.
-Signing is enough; the transition need not have settled.
+**The offenses.** Signing is enough for either; the transition need not have settled.
+
+- **A wrong transition** (`slash`): signing a digest whose `storageUpdates` differ from what an
+  honest trace of its committed inputs produces. The authority passes the preimage of
+  `inputsHash` (`caller`, anchor block, `calldata`) as `TracedInputs`. The slasher checks that it
+  opens the signed `inputsHash` and that the calldata's selector is the signed `targetFunction`
+  (zero for calldata shorter than a selector), then publishes it in `InputsOpened`.
+- **A commitment nobody can open** (`slashUnopened`): signing an `inputsHash` that no honest trace
+  has, such as random bytes. Settlement can't check the preimage, so without this a quorum could
+  sign junk and make its transition impossible to re-execute or slash.
 
 **Who decides what.** Whether a transition is wrong is decided off-chain: the slashing authority
 (a multisig) re-executes the committed inputs, for example with the service's
 `POST /admin/slash/check`, and compares the result with the signed program. `GasKillerSlasher`
 (`src/slashing/`) proves on-chain *who signed exactly this*:
 
-1. It rebuilds the digest from the evidence, inputs preimage included, with `TransitionDigest`.
+1. It rebuilds the digest from the evidence, the signed `inputsHash` included, with
+   `TransitionDigest`.
 2. It checks that `accused ∪ nonSigners` is the operator set at the signature's reference block:
    both lists strictly ascending and disjoint, their keys summing to the registry's checkpointed
    aggregate (`aggregateAt(refBlock)`).
 3. It verifies the signature against `Σ accused`, the signers' aggregate key.
 
 So the authority can name only operators whose keys are in a valid signature over the digest it
-presents; it cannot frame a non-signer. It is trusted only on the question of fraud.
+presents; it cannot frame a non-signer. It is trusted only on the question of fraud. The slasher
+doesn't check that the anchor block is at or before the reference block, or that the target
+settles against this registry: neither bears on who signed, and a consumer can change registries
+after the signature.
+
+The slasher records each slash per digest and operator (`slashedFor`). A second signature over the
+same digest, from another group (another round, or after the set changed), stays slashable. Only
+the operators not yet slashed for that digest are slashed and passed to the penalty, and the call
+reverts with `AlreadySlashed` if none are left.
 
 **The penalty.** `SchnorrStakeRegistry.slash`, callable only by the registry's `slasher`, drops
 any announced change for each operator, removes it from the set if it is still in it (a forced
 mutation: it emits `ForcedMutation` and invalidates rounds in flight, like `deregisterOperator`),
 and sets `slashed`, which makes `announceRegister`, `registerOperator` and a queued registration
 revert with `OperatorSlashed`. An optional `ISlashPenalty` hook on the slasher runs after; a bond
-vault or a restaking adapter plugs in there.
+vault or a restaking adapter plugs in there. A hook that reverts doesn't undo the ejection: the
+slasher emits `PenaltyFailed` and carries on. `setPenalty` accepts only a contract, or zero for
+none.
 
 **History.** Every operator-set change checkpoints the aggregate key, so a signature can be
 attributed after the set has moved on. Operator keys need no history, because an identity is the
