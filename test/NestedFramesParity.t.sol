@@ -33,8 +33,16 @@ contract NestedFramesParityTest is Test {
     /// service and the slashing script build it from the stored task.
     function test_inputsHashVector() public pure {
         assertEq(
-            TransitionDigest.inputsHash(address(0xB0B), 1060, keccak256("block"), keccak256(hex"12345678c0ffee")),
-            0x1e10d994d594b7b5587b81df264c7ba16bce037b679ea0804b33678fec4b3bd1
+            TransitionDigest.inputsHash(
+                address(0xB0B),
+                1060,
+                keccak256("block"),
+                keccak256(hex"12345678c0ffee"),
+                1 << 40,
+                1 << 40,
+                keccak256("auths")
+            ),
+            0x5378a5944afef57917c4fe87b5a616fd97dd2c7c98fab9c6d3c297019765d4b5
         );
     }
 

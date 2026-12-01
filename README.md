@@ -127,9 +127,11 @@ task was analyzed with:
 (`0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4`), exported as
 `TransitionDigest.VERSION`.
 
-`inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata)))`
-commits the quorum to the call it traced: the `msg.sender`, the block whose state it ran against
-and the full calldata. Settlement checks only that it isn't zero (`MissingInputsHash`), so a
+`inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata), gasLimit, blockGasLimit, authorizationsHash))`
+commits the quorum to the call it traced: the `msg.sender`, the block whose state it ran against,
+the full calldata, the transaction and block gas limits it ran under (zero for the chain's own),
+and its EIP-7702 authorizations (`keccak256(abi.encode(authorizations))`, zero for none).
+Everything a replay needs to reproduce the trace is in the preimage. Settlement checks only that it isn't zero (`MissingInputsHash`), so a
 signer that leaves it unset fails loudly. Beyond that it is opaque on-chain; it is what lets a
 wrong transition be re-executed and its signers slashed (see [Slashing](#slashing)). All three encodings live in
 `libraries/TransitionDigest.sol`, which the SDK, the nested root leaf and the slasher share.
@@ -285,7 +287,7 @@ registering again. It takes no funds and does not depend on EigenLayer.
 
 - **A wrong transition** (`slash`): signing a digest whose `storageUpdates` differ from what an
   honest trace of its committed inputs produces. The authority passes the preimage of
-  `inputsHash` (`caller`, anchor block, `calldata`) as `TracedInputs`. The slasher checks that it
+  `inputsHash` (`caller`, anchor block, `calldata`, gas limits, authorizations) as `TracedInputs`. The slasher checks that it
   opens the signed `inputsHash` and that the calldata's selector is the signed `targetFunction`
   (zero for calldata shorter than a selector), then publishes it in `InputsOpened`.
 - **A commitment nobody can open** (`slashUnopened`): signing an `inputsHash` that no honest trace

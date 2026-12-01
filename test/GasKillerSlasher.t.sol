@@ -7,6 +7,7 @@ import {SchnorrVerify} from "../src/libraries/SchnorrVerify.sol";
 import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 import {ISchnorrSlashingRegistry} from "../src/interface/ISchnorrSlashingRegistry.sol";
 import {GasKillerSlasher, SlashEvidence, TracedInputs} from "../src/slashing/GasKillerSlasher.sol";
+import {Authorization} from "../src/libraries/TransitionDigest.sol";
 import {ISlashPenalty} from "../src/slashing/ISlashPenalty.sol";
 import {ArraySummation} from "../src/examples/array-summation/ArraySummation.sol";
 import {SchnorrSigner} from "./utils/SchnorrSigner.sol";
@@ -103,8 +104,9 @@ contract GasKillerSlasherTest is Test {
     /// The slasher's digest is the consumer's own, for both encodings, and its inputs hash is
     /// `TransitionDigest`'s.
     function test_digestMatchesConsumer() public view {
-        TracedInputs memory t = TracedInputs(CALLER, 990, keccak256("block"), CALLDATA);
-        bytes32 inputs = TransitionDigest.inputsHash(CALLER, 990, keccak256("block"), keccak256(CALLDATA));
+        TracedInputs memory t = TracedInputs(CALLER, 990, keccak256("block"), CALLDATA, 0, 0, new Authorization[](0));
+        bytes32 inputs =
+            TransitionDigest.inputsHash(CALLER, 990, keccak256("block"), keccak256(CALLDATA), 0, 0, bytes32(0));
         assertEq(slasher.inputsHashOf(t), inputs, "inputs hash");
 
         SlashEvidence memory e;
@@ -119,12 +121,41 @@ contract GasKillerSlasherTest is Test {
         assertEq(slasher.digestOf(e), consumer.getMessageHashWithValue(3, FN, inputs, UPDATES, 5), "valued digest");
     }
 
+    /// The gas limits and EIP-7702 authorizations a call was traced under are part of what the
+    /// quorum commits to: a preimage that drops or changes any of them opens a different hash.
+    function test_inputsHashBindsGasAndAuthorizations() public view {
+        TracedInputs memory t = TracedInputs(CALLER, 990, keccak256("block"), CALLDATA, 0, 0, new Authorization[](0));
+        bytes32 base = slasher.inputsHashOf(t);
+
+        t.gasLimit = 1 << 40;
+        bytes32 gas = slasher.inputsHashOf(t);
+        assertTrue(gas != base, "tx gas limit");
+        t.blockGasLimit = 1 << 40;
+        assertTrue(slasher.inputsHashOf(t) != gas, "block gas limit");
+
+        t.gasLimit = 0;
+        t.blockGasLimit = 0;
+        t.authorizations = new Authorization[](1);
+        t.authorizations[0] = Authorization(1, address(0xDE1E), 7, 1, 2, 3);
+        bytes32 authorized = slasher.inputsHashOf(t);
+        assertTrue(authorized != base, "authorizations");
+        assertEq(
+            authorized,
+            TransitionDigest.inputsHash(
+                CALLER, 990, keccak256("block"), keccak256(CALLDATA), 0, 0, keccak256(abi.encode(t.authorizations))
+            ),
+            "authorizations hash"
+        );
+    }
+
     function test_slashPublishesTheOpenedInputs() public {
         (SlashEvidence memory e, TracedInputs memory t, address[] memory signers) = _evidence(_three(), _one());
         bytes32 digest = slasher.digestOf(e);
 
         vm.expectEmit(true, false, false, true, address(slasher));
-        emit GasKillerSlasher.InputsOpened(digest, CALLER, t.anchorBlockNumber, t.anchorBlockHash, keccak256(CALLDATA));
+        emit GasKillerSlasher.InputsOpened(
+            digest, CALLER, t.anchorBlockNumber, t.anchorBlockHash, keccak256(CALLDATA), 0, 0, bytes32(0)
+        );
         vm.expectEmit(true, true, true, true, address(slasher));
         emit GasKillerSlasher.Slashed(digest, e.target, e.transitionIndex, signers, e.inputsHash, true, "uri");
         vm.prank(AUTHORITY);
@@ -262,7 +293,8 @@ contract GasKillerSlasherTest is Test {
     /// can't be replayed against the named function, so it's refused even when the signature
     /// over it is valid.
     function test_rejectsCalldataForAnotherFunction() public {
-        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"deadbeef");
+        TracedInputs memory t =
+            TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"deadbeef", 0, 0, new Authorization[](0));
         (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), slasher.inputsHashOf(t));
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.SelectorMismatch.selector);
@@ -271,7 +303,8 @@ contract GasKillerSlasherTest is Test {
 
     /// Calldata shorter than a selector goes with a zero `targetFunction`.
     function test_shortCalldataNeedsAZeroSelector() public {
-        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"");
+        TracedInputs memory t =
+            TracedInputs(CALLER, block.number - 2, keccak256("anchor"), hex"", 0, 0, new Authorization[](0));
         (SlashEvidence memory e, address[] memory signers) = _signed(_three(), _one(), slasher.inputsHashOf(t));
         vm.prank(AUTHORITY);
         vm.expectRevert(GasKillerSlasher.SelectorMismatch.selector);
@@ -422,7 +455,8 @@ contract GasKillerSlasherTest is Test {
         keyOf[c3] = k3;
         vm.roll(block.number + 2);
 
-        TracedInputs memory t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA);
+        TracedInputs memory t =
+            TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA, 0, 0, new Authorization[](0));
         address[] memory alone = new address[](1);
         alone[0] = c3;
         address[] memory rest = new address[](4);
@@ -554,7 +588,7 @@ contract GasKillerSlasherTest is Test {
         private
         returns (SlashEvidence memory e, TracedInputs memory t, address[] memory)
     {
-        t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA);
+        t = TracedInputs(CALLER, block.number - 2, keccak256("anchor"), CALLDATA, 0, 0, new Authorization[](0));
         (e,) = _signed(signers, nonSigners, slasher.inputsHashOf(t));
         return (e, t, signers);
     }

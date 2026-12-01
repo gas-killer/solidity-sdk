@@ -3,7 +3,7 @@ pragma solidity ^0.8.27;
 
 import {Secp256k1} from "../libraries/Secp256k1.sol";
 import {SchnorrVerify} from "../libraries/SchnorrVerify.sol";
-import {TransitionDigest} from "../libraries/TransitionDigest.sol";
+import {TransitionDigest, Authorization} from "../libraries/TransitionDigest.sol";
 import {ISchnorrSlashingRegistry} from "../interface/ISchnorrSlashingRegistry.sol";
 import {ISlashPenalty} from "./ISlashPenalty.sol";
 
@@ -36,11 +36,17 @@ struct SlashEvidence {
 /// @param anchorBlockNumber block whose state the call was traced against.
 /// @param anchorBlockHash   hash of that block.
 /// @param callData          full calldata of the traced call, selector included.
+/// @param gasLimit          transaction gas limit it was traced under; zero for the chain's own.
+/// @param blockGasLimit     block gas limit it was traced under; zero for the anchor block's own.
+/// @param authorizations    EIP-7702 authorizations it was traced with, in signed order.
 struct TracedInputs {
     address caller;
     uint256 anchorBlockNumber;
     bytes32 anchorBlockHash;
     bytes callData;
+    uint256 gasLimit;
+    uint256 blockGasLimit;
+    Authorization[] authorizations;
 }
 
 /// @title GasKillerSlasher
@@ -127,10 +133,17 @@ contract GasKillerSlasher {
         bool inputsOpened,
         string reasonURI
     );
-    /// @notice The preimage of a slashed digest's `inputsHash`. The calldata itself is in the
-    ///         slashing transaction's calldata, so anyone can re-execute the call.
+    /// @notice The preimage of a slashed digest's `inputsHash`. The calldata and authorizations
+    ///         themselves are in the slashing transaction's calldata, so anyone can re-execute the call.
     event InputsOpened(
-        bytes32 indexed digest, address caller, uint256 anchorBlockNumber, bytes32 anchorBlockHash, bytes32 calldataHash
+        bytes32 indexed digest,
+        address caller,
+        uint256 anchorBlockNumber,
+        bytes32 anchorBlockHash,
+        bytes32 calldataHash,
+        uint256 gasLimit,
+        uint256 blockGasLimit,
+        bytes32 authorizationsHash
     );
     /// @notice The penalty hook reverted. The operators were still ejected and barred.
     event PenaltyFailed(bytes32 indexed digest, address indexed penalty);
@@ -170,7 +183,15 @@ contract GasKillerSlasher {
 
     /// @notice The `inputsHash` that `t` opens.
     function inputsHashOf(TracedInputs calldata t) public pure returns (bytes32) {
-        return TransitionDigest.inputsHash(t.caller, t.anchorBlockNumber, t.anchorBlockHash, keccak256(t.callData));
+        return TransitionDigest.inputsHash(
+            t.caller,
+            t.anchorBlockNumber,
+            t.anchorBlockHash,
+            keccak256(t.callData),
+            t.gasLimit,
+            t.blockGasLimit,
+            TransitionDigest.authorizationsHash(t.authorizations)
+        );
     }
 
     /// @notice Check that `t` opens the evidence's `inputsHash` and names its function: its
@@ -204,8 +225,21 @@ contract GasKillerSlasher {
     ) external onlyAuthority {
         verifyInputs(e, t);
         bytes32 digest = verifyEvidence(e, accused);
-        emit InputsOpened(digest, t.caller, t.anchorBlockNumber, t.anchorBlockHash, keccak256(t.callData));
+        _emitInputsOpened(digest, t);
         _slash(e, digest, accused, true, reasonURI);
+    }
+
+    function _emitInputsOpened(bytes32 digest, TracedInputs calldata t) private {
+        emit InputsOpened(
+            digest,
+            t.caller,
+            t.anchorBlockNumber,
+            t.anchorBlockHash,
+            keccak256(t.callData),
+            t.gasLimit,
+            t.blockGasLimit,
+            TransitionDigest.authorizationsHash(t.authorizations)
+        );
     }
 
     /// @notice Slash the operators who signed an `inputsHash` that no honest trace opens.
