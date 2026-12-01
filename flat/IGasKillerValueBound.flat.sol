@@ -16,6 +16,7 @@ interface IGasKillerValueBound {
     function getMessageHashWithValue(
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         bytes calldata storageUpdates,
         uint256 value
     ) external view returns (bytes32);
