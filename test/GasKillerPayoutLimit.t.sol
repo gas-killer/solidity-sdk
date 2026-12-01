@@ -117,7 +117,7 @@ contract Settler {
     receive() external payable {
         if (!armed) return;
         armed = false;
-        vault.verifyAndUpdate(uint32(block.number - 1), updates, index, fn, 1, address(1), new address[](0));
+        vault.verifyAndUpdate(uint32(block.number - 1), updates, index, fn, bytes32(0), 1, address(1), new address[](0));
     }
 }
 
@@ -207,7 +207,7 @@ contract GasKillerPayoutLimitTest is Test {
         }
         bytes memory updates = abi.encode(types, args);
         if (revertData.length != 0) vm.expectRevert(revertData);
-        vault.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        vault.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
     }
 
     function _ethExceeded(uint256 value, uint256 available) internal pure returns (bytes memory) {
@@ -315,7 +315,7 @@ contract GasKillerPayoutLimitTest is Test {
             type(uint256).max
         );
         bytes memory updates = abi.encode(types, args);
-        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
         assertEq(ATTACKER.balance, 0.6 ether);
         (uint256 available,,) = v.gasKillerOutgoingAllowance();
         assertEq(available, 0.4 ether, "the payout is charged");
@@ -373,7 +373,7 @@ contract GasKillerPayoutLimitTest is Test {
         types[1] = StateUpdateType.CALL;
         args[1] = abi.encode(ATTACKER, 0.3 ether, "", bytes32(0), type(uint256).max);
         bytes memory updates = abi.encode(types, args);
-        s.run(v.getMessageHash(ti, FN, updates), updates, ti, FN, 0.2 ether);
+        s.run(v.getMessageHash(ti, FN, bytes32(0), updates), updates, ti, FN, 0.2 ether);
         assertEq(ATTACKER.balance, 0.3 ether);
         (uint256 available,,) = v.gasKillerOutgoingAllowance();
         assertEq(available, 0.5 ether, "0.2 paid out and 0.3 sent, each charged once");
@@ -407,7 +407,7 @@ contract GasKillerPayoutLimitTest is Test {
         args[1] =
             abi.encode(address(v), 0, abi.encodeCall(TokenVault.payTo, (ATTACKER, 60)), bytes32(0), type(uint256).max);
         bytes memory updates = abi.encode(types, args);
-        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        v.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
         assertEq(token.balanceOf(ATTACKER), 60);
         (uint256 available,,) = v.gasKillerTokenAllowance(address(token));
         assertEq(available, 40, "60 charged once");

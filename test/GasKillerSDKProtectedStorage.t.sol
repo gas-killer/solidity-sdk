@@ -284,7 +284,7 @@ contract GasKillerSDKProtectedStorageTest is Test {
         bytes memory updates = _encode(p);
         uint256 ti = target.stateTransitionCount();
         if (revertData.length != 0) vm.expectRevert(revertData);
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
     }
 
     function _ownerSlot(address owner_, uint96 nonce_) internal pure returns (bytes32) {
@@ -594,7 +594,9 @@ contract GasKillerSDKProtectedStorageTest is Test {
             _store(p, TRACKER_SLOT, bytes32(i + 1));
             _store(p, bytes32(0), _ownerSlot(ATTACKER, uint96(i)));
             bytes memory updates = _encode(p);
-            subs[i] = TaskSubmission(uint32(block.number - 1), updates, i, FN, 1, address(1), new address[](0), 0);
+            subs[i] = TaskSubmission(
+                uint32(block.number - 1), updates, i, FN, bytes32(0), 1, address(1), new address[](0), 0
+            );
         }
         open.verifyAndUpdateBatch(subs);
         assertEq(open.owner(), ATTACKER);
@@ -695,7 +697,9 @@ contract GasKillerSDKProtectedStorageTest is Test {
             _store(p, bytes32(0), bytes32(i + 1));
             _store(p, bytes32(uint256(1)), bytes32(i + 1));
             bytes memory updates = _encode(p);
-            subs[i] = TaskSubmission(uint32(block.number - 1), updates, n, FN, 1, address(1), new address[](0), 0);
+            subs[i] = TaskSubmission(
+                uint32(block.number - 1), updates, n, FN, bytes32(0), 1, address(1), new address[](0), 0
+            );
         }
         d.verifyAndUpdateBatch(subs);
         assertEq(d.stateTransitionCount(), 4);
@@ -713,7 +717,9 @@ contract GasKillerSDKProtectedStorageTest is Test {
             if (i == 0) _store(p, bytes32(uint256(1)), bytes32(uint256(42)));
             else _store(p, bytes32(0), _ownerSlot(ATTACKER, 0));
             bytes memory updates = _encode(p);
-            subs[i] = TaskSubmission(uint32(block.number - 1), updates, i, FN, 1, address(1), new address[](0), 0);
+            subs[i] = TaskSubmission(
+                uint32(block.number - 1), updates, i, FN, bytes32(0), 1, address(1), new address[](0), 0
+            );
         }
         vm.expectRevert(_rejection(1, bytes32(0)));
         vault.verifyAndUpdateBatch(subs);

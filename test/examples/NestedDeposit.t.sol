@@ -218,6 +218,7 @@ contract NestedDepositTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             DepositGateway.deposit.selector,
+            bytes32(0),
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

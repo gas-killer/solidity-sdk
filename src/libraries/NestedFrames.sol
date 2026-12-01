@@ -2,6 +2,7 @@
 pragma solidity ^0.8.27;
 
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
+import {TransitionDigest} from "./TransitionDigest.sol";
 
 /// @title NestedFrames
 /// @notice Leaf hashing, tree membership and witness decoding for nested settlement, where
@@ -41,19 +42,18 @@ library NestedFrames {
         bytes[] children;
     }
 
-    /// @dev Must stay byte-identical to `GasKillerSDK`'s digest, chain id and zero-value encoding
-    ///      included.
+    /// @dev The single-transition digest of `GasKillerSDK`, through the shared `TransitionDigest`.
     function rootLeaf(
         uint256 transitionIndex,
         address target,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         bytes memory storageUpdates,
         uint256 value
     ) internal view returns (bytes32) {
-        if (value == 0) {
-            return sha256(abi.encode(transitionIndex, block.chainid, target, targetFunction, storageUpdates));
-        }
-        return sha256(abi.encode(transitionIndex, block.chainid, target, targetFunction, storageUpdates, value));
+        return TransitionDigest.digest(
+            transitionIndex, block.chainid, target, targetFunction, inputsHash, storageUpdates, value
+        );
     }
 
     function nestedLeaf(

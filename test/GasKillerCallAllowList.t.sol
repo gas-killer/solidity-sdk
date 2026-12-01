@@ -130,7 +130,7 @@ contract GasKillerCallAllowListTest is Test {
         (types[1], args[1]) = (kind, arg);
         bytes memory updates = abi.encode(types, args);
         if (revertData.length != 0) vm.expectRevert(revertData);
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, bytes32(0), 1, address(1), new address[](0));
     }
 
     function _call(GasKillerSDK target, address to, uint256 value, bytes memory data, bytes memory revertData)

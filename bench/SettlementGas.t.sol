@@ -112,7 +112,7 @@ contract SettlementGasTest is Test {
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, bytes32(0), 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -153,7 +153,7 @@ contract SettlementGasTest is Test {
                 uint32(block.number - 1),
                 updates,
                 i,
-                FN,
+                FN, bytes32(0),
                 1,
                 address(1),
                 new address[](0),

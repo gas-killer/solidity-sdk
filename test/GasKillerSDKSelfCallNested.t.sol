@@ -192,6 +192,7 @@ contract GasKillerSDKSelfCallNestedTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             ROOT_FN,
+            bytes32(0),
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

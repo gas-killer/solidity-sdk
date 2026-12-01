@@ -300,6 +300,7 @@ contract NestedCycleTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             CycleRoot.start.selector,
+            bytes32(0),
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

@@ -69,6 +69,7 @@ contract ReentrantCheckpointTest is Test {
             program,
             transitionIndex,
             ReentrantCheckpoint.advance.selector,
+            bytes32(0),
             1,
             address(0x1234),
             none
@@ -125,7 +126,14 @@ contract ReentrantCheckpointTest is Test {
             )
         );
         checkpoint.verifyAndUpdate(
-            uint32(block.number - 1), program, 0, ReentrantCheckpoint.advance.selector, 1, address(0x1234), none
+            uint32(block.number - 1),
+            program,
+            0,
+            ReentrantCheckpoint.advance.selector,
+            bytes32(0),
+            1,
+            address(0x1234),
+            none
         );
         assertEq(checkpoint.stateTransitionCount(), 0, "nothing settled");
         assertEq(observer.confirmations(), 0, "observer rejected the stale read");
@@ -156,7 +164,14 @@ contract ReentrantCheckpointTest is Test {
             )
         );
         checkpoint.verifyAndUpdate(
-            uint32(block.number - 1), program, 0, ReentrantCheckpoint.advance.selector, 1, address(0x1234), none
+            uint32(block.number - 1),
+            program,
+            0,
+            ReentrantCheckpoint.advance.selector,
+            bytes32(0),
+            1,
+            address(0x1234),
+            none
         );
         assertEq(checkpoint.stateTransitionCount(), 0, "nothing settled");
     }

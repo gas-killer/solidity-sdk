@@ -62,10 +62,13 @@ contract ArraySummationTest is Test {
 
     function test_getMessageHash_parity() public view {
         bytes memory updates = _storeUpdate(bytes32(uint256(0)), bytes32(uint256(99)));
-        bytes32 expected =
-            sha256(abi.encode(uint256(0), block.chainid, address(target), ArraySummation.sum.selector, updates));
+        bytes32 expected = sha256(
+            abi.encode(uint256(0), block.chainid, address(target), ArraySummation.sum.selector, bytes32(0), updates)
+        );
         assertEq(
-            target.getMessageHash(0, ArraySummation.sum.selector, updates), expected, "getMessageHash parity broken"
+            target.getMessageHash(0, ArraySummation.sum.selector, bytes32(0), updates),
+            expected,
+            "getMessageHash parity broken"
         );
     }
 
@@ -91,7 +94,7 @@ contract ArraySummationTest is Test {
         bytes4 fn = ArraySummation.sum.selector;
         address[] memory none = new address[](0);
 
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, 1, address(0x1234), none);
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, bytes32(0), 1, address(0x1234), none);
 
         assertEq(target.currentSum(), 1352, "STORE not applied to currentSum");
         assertEq(target.stateTransitionCount(), ti + 1, "transition not tracked");

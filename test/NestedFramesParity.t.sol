@@ -3,6 +3,7 @@ pragma solidity ^0.8.29;
 
 import {Test} from "forge-std/Test.sol";
 import {NestedFrames} from "../src/libraries/NestedFrames.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 import {MerkleBuilder} from "./utils/MerkleBuilder.sol";
 
 /// @notice Pins the nested-settlement encodings the off-chain signer must reproduce. The same
@@ -15,16 +16,25 @@ contract NestedFramesParityTest is Test {
 
     function test_rootLeafVector() public view {
         assertEq(
-            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, hex"c0ffee", 0),
-            0x562537256ea398ca1c8f242715abcff06a6ea9d6f28669ff0ae5f61b2e19ba6c
+            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 0),
+            0x008de1c56e61ccc427e6156adec93526e565ec0703a195935c019b5819d9434f
         );
     }
 
     /// A root settled with ETH appends the value; zero-value roots keep the vector above.
     function test_valuedRootLeafVector() public view {
         assertEq(
-            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, hex"c0ffee", 5),
-            0x6156e09524b304a42cdb28f61833d32ae9cd019196bb907f05bf29d263fdc6fe
+            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 5),
+            0x5801f9331a13300e1092de6c9353df3e52ed1e8936674fad93dc7bd7a91c0bc2
+        );
+    }
+
+    /// The commitment to a transition's traced inputs, signed inside the root leaf / digest. The
+    /// service and the slashing script build it from the stored task.
+    function test_inputsHashVector() public pure {
+        assertEq(
+            TransitionDigest.inputsHash(address(0xB0B), 1060, keccak256("block"), keccak256(hex"12345678c0ffee")),
+            0x1e10d994d594b7b5587b81df264c7ba16bce037b679ea0804b33678fec4b3bd1
         );
     }
 

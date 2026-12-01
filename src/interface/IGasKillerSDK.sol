@@ -32,6 +32,9 @@ interface IGasKillerSDK is IERC165 {
     /// @param storageUpdates The storage updates to verify and apply
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
+    /// @param inputsHash Commitment to the traced caller, anchor block and calldata
+    ///        (`TransitionDigest.inputsHash`). Opaque on-chain; it lets a wrong transition be
+    ///        re-executed and attributed to its signers (`GasKillerSlasher`).
     /// @param s Aggregate Schnorr response scalar
     /// @param Raddr Aggregate nonce address `address(R)`
     /// @param nonSigners Operators that did not sign, in strictly ascending order
@@ -40,6 +43,7 @@ interface IGasKillerSDK is IERC165 {
         bytes calldata storageUpdates,
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         uint256 s,
         address Raddr,
         address[] calldata nonSigners

@@ -168,6 +168,7 @@ contract NestedChainTest is Test {
             _sign(tree.root),
             0,
             NestedRouter.process.selector,
+            bytes32(0),
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren
