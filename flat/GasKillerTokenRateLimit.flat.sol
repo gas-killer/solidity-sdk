@@ -663,6 +663,16 @@ library StorageGuard {
 
 // src/libraries/TransitionDigest.sol
 
+/// @notice An EIP-7702 authorization tuple, as signed: `[chainId, address, nonce, yParity, r, s]`.
+struct Authorization {
+    uint256 chainId;
+    address delegate;
+    uint64 nonce;
+    uint8 yParity;
+    uint256 r;
+    uint256 s;
+}
+
 /// @title TransitionDigest
 /// @notice The single-transition digest an operator quorum signs, shared by `GasKillerSDK`,
 ///         `NestedFrames.rootLeaf` and `GasKillerSlasher` so the three can never drift apart.
@@ -700,16 +710,6 @@ library StorageGuard {
 ///      Settlement checks only that `inputsHash` isn't zero, so a signer that forgets it fails
 ///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
 ///      its preimage, or slashes the signers of one that no honest trace opens.
-/// @notice An EIP-7702 authorization tuple, as signed: `[chainId, address, nonce, yParity, r, s]`.
-struct Authorization {
-    uint256 chainId;
-    address delegate;
-    uint64 nonce;
-    uint8 yParity;
-    uint256 r;
-    uint256 s;
-}
-
 library TransitionDigest {
     /// @notice First word of every digest: `keccak256("gas-killer/transition-digest/v0.3.0")`.
     bytes32 internal constant VERSION = 0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4;
@@ -1046,7 +1046,8 @@ interface IGasKillerSDK is IERC165 {
     /// @param storageUpdates The storage updates to verify and apply
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
-    /// @param inputsHash Commitment to the traced caller, anchor block and calldata
+    /// @param inputsHash Commitment to the traced caller, anchor block, calldata, gas limits and
+    ///        EIP-7702 authorizations
     ///        (`TransitionDigest.inputsHash`). Must not be zero (`MissingInputsHash`); otherwise
     ///        opaque on-chain. It lets a wrong transition be re-executed and attributed to its
     ///        signers (`GasKillerSlasher`).
@@ -2042,7 +2043,8 @@ library StateChangeHandlerLib {
 ///      `value` wei, where `VERSION` is `TransitionDigest.VERSION` (see `TransitionDigest`). It is independent of the signature scheme, so the off-chain
 ///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
 ///
-///      `inputsHash` commits the quorum to the caller, anchor block and full calldata it traced.
+///      `inputsHash` commits the quorum to the inputs it traced: caller, anchor block, full calldata,
+///      gas limits and EIP-7702 authorizations (see `TransitionDigest.inputsHash` for the preimage).
 ///      Settlement checks only that it isn't zero, so a signer that leaves it unset fails loudly
 ///      instead of settling a transition nobody could ever re-execute. Otherwise it is opaque; it
 ///      exists so a wrong transition can later be re-executed from its signed inputs and

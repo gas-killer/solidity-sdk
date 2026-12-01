@@ -436,6 +436,16 @@ library Secp256k1 {
 
 // src/libraries/TransitionDigest.sol
 
+/// @notice An EIP-7702 authorization tuple, as signed: `[chainId, address, nonce, yParity, r, s]`.
+struct Authorization {
+    uint256 chainId;
+    address delegate;
+    uint64 nonce;
+    uint8 yParity;
+    uint256 r;
+    uint256 s;
+}
+
 /// @title TransitionDigest
 /// @notice The single-transition digest an operator quorum signs, shared by `GasKillerSDK`,
 ///         `NestedFrames.rootLeaf` and `GasKillerSlasher` so the three can never drift apart.
@@ -473,16 +483,6 @@ library Secp256k1 {
 ///      Settlement checks only that `inputsHash` isn't zero, so a signer that forgets it fails
 ///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
 ///      its preimage, or slashes the signers of one that no honest trace opens.
-/// @notice An EIP-7702 authorization tuple, as signed: `[chainId, address, nonce, yParity, r, s]`.
-struct Authorization {
-    uint256 chainId;
-    address delegate;
-    uint64 nonce;
-    uint8 yParity;
-    uint256 r;
-    uint256 s;
-}
-
 library TransitionDigest {
     /// @notice First word of every digest: `keccak256("gas-killer/transition-digest/v0.3.0")`.
     bytes32 internal constant VERSION = 0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4;
