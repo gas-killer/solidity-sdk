@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pragma solidity ^0.8.29;
 
-import {Test, console2} from "forge-std/Test.sol";
+import {console2} from "forge-std/Test.sol";
 import {SchnorrStakeRegistry} from "../src/SchnorrStakeRegistry.sol";
+import {SchnorrParityFixture} from "./utils/SchnorrParityFixture.sol";
 
 /// @notice Gas benchmarks for `SchnorrStakeRegistry.isValidSignature`, measured in BOTH
 ///         access contexts, because the two differ ~3x and quoting one as the other has
@@ -38,36 +39,10 @@ import {SchnorrStakeRegistry} from "../src/SchnorrStakeRegistry.sol";
 ///         (`vm.store`-injected records — arbitrary field elements exercise the identical
 ///         opcode path: distinct-x affine subtraction incl. the modexp inverse, then a
 ///         full ecrecover that simply fails to match).
-contract SchnorrStakeRegistryGasTest is Test {
-    // ---- real Rust-generated fixture (same vectors as SchnorrStakeRegistry.t.sol) ----
+contract SchnorrStakeRegistryGasTest is SchnorrParityFixture {
+    // ---- real Rust-generated fixture (loaded from the parity fixture, as in
+    // SchnorrStakeRegistry.t.sol) ----
     SchnorrStakeRegistry registry;
-
-    uint256[3] opX = [
-        0x786557ebb05caaa341dd70766e782f55d93a4f23d964cf9dd8a440096627cc0e,
-        0x6df893da6269a5645ad4ef89d68c2f24ac820f92f09a0a50ccf8d2d17c31de85,
-        0x786e4b620cd30eaecaef3c012dd01564798d3b9d4feb4df009adb1946dd00f2f
-    ];
-    uint256[3] opY = [
-        0xbd9fa1a7dedbd2a3d4439931424bcc3428bd391709312531bdc1726c3c675c12,
-        0x57548c554720a201d68aeb95e9889bf0fd1866d80eb6d75992c05ef11e47bbfd,
-        0xe3bedbbe4586d930cac481587afe2778cbebb676ea818615c64f32bf6fd4d800
-    ];
-    uint256[3] popS = [
-        0x2e1fd0879bc03b8052b6d8c43d8670ad43c71b8b58c1f1a85ae34d0f714c0790,
-        0xb079da44926d3ed88388199dbc4f8c733a606aac2d56f89453e7309d8b24afea,
-        0x7c27a76e80c7fcdb18ed2efe5a5b25b1c751ade939c667fbc4f1cccd0f2baf94
-    ];
-    address[3] popR = [
-        0x8cBDD2922341Eec161aad35426249aEEBfa17762,
-        0xAA89aA92dff7535bFb43D15dd80F4E62978cDf5C,
-        0x2f23702C4527CE7b0A2519E98b12B98D0c58a4a9
-    ];
-
-    bytes32 constant MESSAGE = 0xeca826d3bb47f0cbaed65764fb099b01af1c3ad160b35cb226d7249670866fd6;
-    uint256 constant FULL_S = 0xf527f98d99ce218539679f270074804e72da151aa0495eff3f74769cfce15174;
-    address constant FULL_R = 0xDb0aC2AC07Dc8c44b370C5eA1cf158077c386141;
-    uint256 constant SUB_S = 0x0d4db16e196f8134612d1bd370b2193a3b8703245f7a0d64e82b2a1e15b4bb68;
-    address constant SUB_R = 0x443F530ae1700809Aaa89acA96C43202ec650BBD;
 
     // ---- synthetic 16-operator registry for scaling ----
     SchnorrStakeRegistry synth;
@@ -75,6 +50,7 @@ contract SchnorrStakeRegistryGasTest is Test {
     address[] synthIds;
 
     function setUp() public {
+        _loadParityFixture();
         vm.roll(1000);
 
         registry = new SchnorrStakeRegistry(2, 3, address(this), 0);
@@ -138,16 +114,18 @@ contract SchnorrStakeRegistryGasTest is Test {
         address[] memory ns = new address[](1);
         ns[0] = nsOp1;
         uint256 refBlock = _refBlock();
+        ParitySignature memory full = _fullSignature(); // hoisted, like r
+        ParitySignature memory sub = _subSignature();
 
-        r.isValidSignature(MESSAGE, FULL_S, FULL_R, none, refBlock);
-        r.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, refBlock);
+        r.isValidSignature(full.message, full.s, full.r, none, refBlock);
+        r.isValidSignature(sub.message, sub.s, sub.r, ns, refBlock);
 
         uint256 g0 = gasleft();
-        bool okFull = r.isValidSignature(MESSAGE, FULL_S, FULL_R, none, refBlock);
+        bool okFull = r.isValidSignature(full.message, full.s, full.r, none, refBlock);
         uint256 warmFull = g0 - gasleft();
 
         g0 = gasleft();
-        bool okOneNs = r.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, refBlock);
+        bool okOneNs = r.isValidSignature(sub.message, sub.s, sub.r, ns, refBlock);
         uint256 warmOneNs = g0 - gasleft();
 
         assertTrue(okFull, "full-participation signature verifies");
@@ -175,9 +153,10 @@ contract SchnorrStakeRegistryGasTest is Test {
         SchnorrStakeRegistry r = registry; // hoisted: don't measure the harness's own SLOAD
         address[] memory none = new address[](0);
         uint256 refBlock = _refBlock(); // pure block math, does not touch the registry
+        ParitySignature memory full = _fullSignature(); // hoisted: the harness's storage, not the registry's
 
         uint256 g0 = gasleft();
-        bool ok = r.isValidSignature(MESSAGE, FULL_S, FULL_R, none, refBlock);
+        bool ok = r.isValidSignature(full.message, full.s, full.r, none, refBlock);
         uint256 coldFull = g0 - gasleft();
 
         assertTrue(ok, "full-participation signature verifies");
@@ -200,9 +179,10 @@ contract SchnorrStakeRegistryGasTest is Test {
         address[] memory ns = new address[](1);
         ns[0] = nsOp1; // test-contract storage, not a registry access
         uint256 refBlock = _refBlock();
+        ParitySignature memory sub = _subSignature(); // hoisted: the harness's storage, not the registry's
 
         uint256 g0 = gasleft();
-        bool ok = r.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, refBlock);
+        bool ok = r.isValidSignature(sub.message, sub.s, sub.r, ns, refBlock);
         uint256 coldOneNs = g0 - gasleft();
 
         assertTrue(ok, "subset signature verifies");

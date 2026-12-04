@@ -1,0 +1,41 @@
+{
+  "generator": "gas-killer-common aggregate-Schnorr parity generator",
+  "conventionVersion": 1,
+  "sourceCommit": "a25d28f3274013556aa826872a0c5e1593a5b25e",
+  "opX": [
+    "0x786557ebb05caaa341dd70766e782f55d93a4f23d964cf9dd8a440096627cc0e",
+    "0x6df893da6269a5645ad4ef89d68c2f24ac820f92f09a0a50ccf8d2d17c31de85",
+    "0x786e4b620cd30eaecaef3c012dd01564798d3b9d4feb4df009adb1946dd00f2f"
+  ],
+  "opY": [
+    "0xbd9fa1a7dedbd2a3d4439931424bcc3428bd391709312531bdc1726c3c675c12",
+    "0x57548c554720a201d68aeb95e9889bf0fd1866d80eb6d75992c05ef11e47bbfd",
+    "0xe3bedbbe4586d930cac481587afe2778cbebb676ea818615c64f32bf6fd4d800"
+  ],
+  "popS": [
+    "0x2e1fd0879bc03b8052b6d8c43d8670ad43c71b8b58c1f1a85ae34d0f714c0790",
+    "0xb079da44926d3ed88388199dbc4f8c733a606aac2d56f89453e7309d8b24afea",
+    "0x7c27a76e80c7fcdb18ed2efe5a5b25b1c751ade939c667fbc4f1cccd0f2baf94"
+  ],
+  "popR": [
+    "0x8cbdd2922341eec161aad35426249aeebfa17762",
+    "0xaa89aa92dff7535bfb43d15dd80f4e62978cdf5c",
+    "0x2f23702c4527ce7b0a2519e98b12b98d0c58a4a9"
+  ],
+  "xallX": "0xb8ab245d2905f57175a57e3e8ecc0ccd34bf1ea86d0ec31862003cfda254cd95",
+  "xallY": "0xc3b57214a224f85e22172674f6a163b589691010456bcad35bb52cdd96bff8f6",
+  "message": "0xeca826d3bb47f0cbaed65764fb099b01af1c3ad160b35cb226d7249670866fd6",
+  "fullSigners": [
+    0,
+    1,
+    2
+  ],
+  "fullS": "0xf527f98d99ce218539679f270074804e72da151aa0495eff3f74769cfce15174",
+  "fullR": "0xdb0ac2ac07dc8c44b370c5ea1cf158077c386141",
+  "subSigners": [
+    0,
+    2
+  ],
+  "subS": "0x0d4db16e196f8134612d1bd370b2193a3b8703245f7a0d64e82b2a1e15b4bb68",
+  "subR": "0x443f530ae1700809aaa89aca96c43202ec650bbd"
+}
