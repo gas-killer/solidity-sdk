@@ -11,8 +11,10 @@ optimizer_runs = 200
 # target chain may not have yet. Any settlement target must itself support Cancun/EIP-1153;
 # see README's "Chain requirements" section.
 evm_version = "cancun"
-# The Schnorr parity tests read their vectors from test/fixtures; nothing else is readable.
-fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+# The Schnorr parity tests read their vectors from test/fixtures. Setting fs_permissions replaces
+# Foundry's default rather than adding to it, so ./out (artifacts, for vm.getCode/deployCode)
+# is listed to keep that default.
+fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./test/fixtures" }]
 
 # Gas benchmarks live in bench/, outside the default test directory. They assert absolute
 # ceilings that a Foundry or solc upgrade, or `forge coverage`'s instrumentation, can move with

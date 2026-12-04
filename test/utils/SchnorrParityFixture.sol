@@ -16,8 +16,9 @@ import {stdJson} from "forge-std/StdJson.sol";
 /// `PARITY_CONVENTION_VERSION` is the signing-convention version these tests were written
 /// against. The vectors are internally consistent, so stale ones would keep verifying here; a
 /// fixture from another convention version fails setUp instead, so adopting new vectors is an
-/// explicit change to this constant. When the file is missing, or `fs_permissions` denies
-/// reading it, every test that loads it is skipped.
+/// explicit change to this constant. The file is committed with these tests, so a fixture that
+/// can't be read fails setUp rather than skipping: a skip would leave CI green with the whole
+/// registry suite unrun.
 abstract contract SchnorrParityFixture is Test {
     using stdJson for string;
 
@@ -61,14 +62,16 @@ abstract contract SchnorrParityFixture is Test {
         return ParitySignature(message, subS, subR);
     }
 
-    /// Reads the fixture into storage, or skips the test when it can't be read.
+    /// Reads the fixture into storage. Fails setUp if the file can't be read or doesn't match the
+    /// shape these tests assume.
     function _loadParityFixture() internal {
         string memory json;
         try vm.readFile(PARITY_FIXTURE_PATH) returns (string memory contents) {
             json = contents;
         } catch {
-            vm.skip(true, "missing test/fixtures/schnorr-parity.json (or fs_permissions denies reading it)");
-            return;
+            revert(
+                "can't read test/fixtures/schnorr-parity.json: it is committed with these tests, so restore it (or fix fs_permissions in foundry.toml)"
+            );
         }
 
         assertEq(
@@ -91,6 +94,14 @@ abstract contract SchnorrParityFixture is Test {
             popS[i] = ss[i];
             popR[i] = rs[i];
         }
+
+        // The tests hardcode which operators sign: all three, then everyone but operator 1.
+        uint256[] memory fullSigners = new uint256[](3);
+        (fullSigners[0], fullSigners[1], fullSigners[2]) = (0, 1, 2);
+        uint256[] memory subSigners = new uint256[](2);
+        (subSigners[0], subSigners[1]) = (0, 2);
+        assertEq(json.readUintArray(".fullSigners"), fullSigners, "fullSigners: the tests assume operators 0, 1, 2");
+        assertEq(json.readUintArray(".subSigners"), subSigners, "subSigners: the tests assume operator 1 is offline");
 
         xallX = json.readUint(".xallX");
         xallY = json.readUint(".xallY");
