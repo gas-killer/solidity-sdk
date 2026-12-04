@@ -1,59 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pragma solidity ^0.8.29;
 
-import {Test, console2} from "forge-std/Test.sol";
+import {console2} from "forge-std/Test.sol";
 import {SchnorrStakeRegistry} from "../src/SchnorrStakeRegistry.sol";
 import {SchnorrVerify} from "../src/libraries/SchnorrVerify.sol";
 import {Secp256k1} from "../src/libraries/Secp256k1.sol";
+import {SchnorrParityFixture} from "./utils/SchnorrParityFixture.sol";
 
-/// @notice Rust⇄Solidity parity + gas benchmark for the aggregate-Schnorr quorum.
-///
-/// Every hex literal below is produced by the deterministic Rust generator
-/// `common/examples/schnorr_parity_fixture.rs`
-/// (`cargo run -p gas-killer-common --example schnorr_parity_fixture`). If the Rust signing
-/// convention changes, regenerate and update these — the whole point is that the *same*
-/// aggregate signature the Rust protocol assembles verifies through the real on-chain path.
-contract SchnorrStakeRegistryTest is Test {
+/// @notice Rust⇄Solidity parity for the aggregate-Schnorr quorum: the operators' keys, proofs of
+/// possession and aggregate signatures, loaded from the parity fixture (see
+/// `SchnorrParityFixture`), verify through the real on-chain path.
+contract SchnorrStakeRegistryTest is SchnorrParityFixture {
     SchnorrStakeRegistry registry;
-
-    // ---- fixture: operators (x, y, PoP) ----
-    uint256[3] opX = [
-        0x786557ebb05caaa341dd70766e782f55d93a4f23d964cf9dd8a440096627cc0e,
-        0x6df893da6269a5645ad4ef89d68c2f24ac820f92f09a0a50ccf8d2d17c31de85,
-        0x786e4b620cd30eaecaef3c012dd01564798d3b9d4feb4df009adb1946dd00f2f
-    ];
-    uint256[3] opY = [
-        0xbd9fa1a7dedbd2a3d4439931424bcc3428bd391709312531bdc1726c3c675c12,
-        0x57548c554720a201d68aeb95e9889bf0fd1866d80eb6d75992c05ef11e47bbfd,
-        0xe3bedbbe4586d930cac481587afe2778cbebb676ea818615c64f32bf6fd4d800
-    ];
-    uint256[3] popS = [
-        0x2e1fd0879bc03b8052b6d8c43d8670ad43c71b8b58c1f1a85ae34d0f714c0790,
-        0xb079da44926d3ed88388199dbc4f8c733a606aac2d56f89453e7309d8b24afea,
-        0x7c27a76e80c7fcdb18ed2efe5a5b25b1c751ade939c667fbc4f1cccd0f2baf94
-    ];
-    address[3] popR = [
-        0x8cBDD2922341Eec161aad35426249aEEBfa17762,
-        0xAA89aA92dff7535bFb43D15dd80F4E62978cDf5C,
-        0x2f23702C4527CE7b0A2519E98b12B98D0c58a4a9
-    ];
-
-    // ---- fixture: aggregate key, message, signatures ----
-    uint256 constant XALL_X = 0xb8ab245d2905f57175a57e3e8ecc0ccd34bf1ea86d0ec31862003cfda254cd95;
-    uint256 constant XALL_Y = 0xc3b57214a224f85e22172674f6a163b589691010456bcad35bb52cdd96bff8f6;
-    bytes32 constant MESSAGE = 0xeca826d3bb47f0cbaed65764fb099b01af1c3ad160b35cb226d7249670866fd6;
-
-    // full participation (signers 0,1,2)
-    uint256 constant FULL_S = 0xf527f98d99ce218539679f270074804e72da151aa0495eff3f74769cfce15174;
-    address constant FULL_R = 0xDb0aC2AC07Dc8c44b370C5eA1cf158077c386141;
-
-    // subset: operator 1 offline (signers 0,2)
-    uint256 constant SUB_S = 0x0d4db16e196f8134612d1bd370b2193a3b8703245f7a0d64e82b2a1e15b4bb68;
-    address constant SUB_R = 0x443F530ae1700809Aaa89acA96C43202ec650BBD;
 
     uint256 constant WEIGHT = 100;
 
     function setUp() public {
+        _loadParityFixture();
         // Move off genesis so a valid reference block (< effectiveBlock) exists later.
         vm.roll(1000);
         registry = new SchnorrStakeRegistry(2, 3, address(this), 0); // 2/3 threshold
@@ -73,22 +36,22 @@ contract SchnorrStakeRegistryTest is Test {
 
     // The registry's running aggregate equals the Rust-computed X_all.
     function test_aggregateKeyMatchesRust() public view {
-        assertEq(registry.aggX(), XALL_X, "aggX");
-        assertEq(registry.aggY(), XALL_Y, "aggY");
+        assertEq(registry.aggX(), xallX, "aggX");
+        assertEq(registry.aggY(), xallY, "aggY");
         assertEq(registry.totalWeight(), 3 * WEIGHT, "totalWeight");
     }
 
     // The raw Scribe verifier accepts the full-participation signature against X_all.
-    function test_schnorrVerify_fullAgainstXall() public pure {
-        assertTrue(SchnorrVerify.verify(XALL_X, uint8(XALL_Y & 1), MESSAGE, FULL_S, FULL_R));
+    function test_schnorrVerify_fullAgainstXall() public view {
+        assertTrue(SchnorrVerify.verify(xallX, uint8(xallY & 1), message, fullS, fullR));
         // Wrong message rejected.
-        assertFalse(SchnorrVerify.verify(XALL_X, uint8(XALL_Y & 1), keccak256("nope"), FULL_S, FULL_R));
+        assertFalse(SchnorrVerify.verify(xallX, uint8(xallY & 1), keccak256("nope"), fullS, fullR));
     }
 
     // Full participation through the registry (no non-signers) verifies.
     function test_fullParticipation_verifies() public view {
         address[] memory none = new address[](0);
-        assertTrue(registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock()));
+        assertTrue(registry.isValidSignature(message, fullS, fullR, none, _refBlock()));
     }
 
     // Subset: operator 1 offline. The registry subtracts its key + weight and verifies the
@@ -97,7 +60,7 @@ contract SchnorrStakeRegistryTest is Test {
     function test_subset_nonSignerSubtraction_verifies() public view {
         address[] memory ns = new address[](1);
         ns[0] = _nonSigner(1);
-        assertTrue(registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock()));
+        assertTrue(registry.isValidSignature(message, subS, subR, ns, _refBlock()));
     }
 
     // Using the FULL signature but declaring op1 as a non-signer must fail: the aggregate
@@ -105,7 +68,7 @@ contract SchnorrStakeRegistryTest is Test {
     function test_wrongNonSignerSet_rejected() public view {
         address[] memory ns = new address[](1);
         ns[0] = _nonSigner(1);
-        assertFalse(registry.isValidSignature(MESSAGE, FULL_S, FULL_R, ns, _refBlock()));
+        assertFalse(registry.isValidSignature(message, fullS, fullR, ns, _refBlock()));
     }
 
     // Dropping two operators falls below the 2/3 stake threshold → rejected.
@@ -115,7 +78,7 @@ contract SchnorrStakeRegistryTest is Test {
         address a = _nonSigner(0);
         address b = _nonSigner(2);
         (ns[0], ns[1]) = a < b ? (a, b) : (b, a);
-        assertFalse(registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock()));
+        assertFalse(registry.isValidSignature(message, subS, subR, ns, _refBlock()));
     }
 
     // Non-signers must be strictly ascending (dedupe / canonical).
@@ -124,7 +87,7 @@ contract SchnorrStakeRegistryTest is Test {
         ns[0] = _nonSigner(1);
         ns[1] = _nonSigner(1); // duplicate
         vm.expectRevert(SchnorrStakeRegistry.NonSignersNotSorted.selector);
-        registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock());
+        registry.isValidSignature(message, subS, subR, ns, _refBlock());
     }
 
     // Fail-closed staleness: a reference block before the last operator-set mutation reverts.
@@ -132,7 +95,7 @@ contract SchnorrStakeRegistryTest is Test {
         uint256 stale = registry.effectiveBlock() - 1;
         address[] memory none = new address[](0);
         vm.expectRevert(SchnorrStakeRegistry.StaleSnapshot.selector);
-        registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, stale);
+        registry.isValidSignature(message, fullS, fullR, none, stale);
     }
 
     // A forged PoP (valid signature but for a different key) is rejected at registration.
@@ -179,7 +142,7 @@ contract SchnorrStakeRegistryTest is Test {
     // `registered` going false is what removes it from the active set.
     function test_deregister_updatesAggregateAndWeight() public {
         address id = _nonSigner(1);
-        (uint256 ex, uint256 ey) = Secp256k1.sub(XALL_X, XALL_Y, opX[1], opY[1]);
+        (uint256 ex, uint256 ey) = Secp256k1.sub(xallX, xallY, opX[1], opY[1]);
 
         registry.deregisterOperator(id);
 
@@ -203,7 +166,7 @@ contract SchnorrStakeRegistryTest is Test {
         vm.roll(block.number + 10); // refBlock stays >= the new effectiveBlock
 
         address[] memory none = new address[](0);
-        assertTrue(registry.isValidSignature(MESSAGE, SUB_S, SUB_R, none, _refBlock()));
+        assertTrue(registry.isValidSignature(message, subS, subR, none, _refBlock()));
     }
 
     // Advancing effectiveBlock is fail-closed: a signature valid before the deregistration
@@ -211,12 +174,12 @@ contract SchnorrStakeRegistryTest is Test {
     function test_deregister_advancesWatermark() public {
         uint256 preBlock = block.number - 1; // valid refBlock before the mutation
         address[] memory none = new address[](0);
-        assertTrue(registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, preBlock), "valid before");
+        assertTrue(registry.isValidSignature(message, fullS, fullR, none, preBlock), "valid before");
 
         registry.deregisterOperator(_nonSigner(1));
 
         vm.expectRevert(SchnorrStakeRegistry.StaleSnapshot.selector);
-        registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, preBlock);
+        registry.isValidSignature(message, fullS, fullR, none, preBlock);
     }
 
     // Pinning the freshest possible reference block does not rescue a signature assembled before
@@ -230,7 +193,7 @@ contract SchnorrStakeRegistryTest is Test {
         vm.roll(block.number + 10); // refBlock is now at or above the new effectiveBlock
 
         address[] memory none = new address[](0);
-        assertFalse(registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock()));
+        assertFalse(registry.isValidSignature(message, fullS, fullR, none, _refBlock()));
     }
 
     // Registration invalidates in-flight signatures exactly as deregistration does. Re-adding a
@@ -243,17 +206,17 @@ contract SchnorrStakeRegistryTest is Test {
         vm.roll(block.number + 10);
 
         address[] memory none = new address[](0);
-        assertTrue(registry.isValidSignature(MESSAGE, SUB_S, SUB_R, none, _refBlock()), "valid before");
+        assertTrue(registry.isValidSignature(message, subS, subR, none, _refBlock()), "valid before");
 
         uint256 preBlock = block.number - 1; // valid refBlock before the registration
         registry.registerOperator(opX[1], opY[1], WEIGHT, popS[1], popR[1]);
 
         vm.expectRevert(SchnorrStakeRegistry.StaleSnapshot.selector);
-        registry.isValidSignature(MESSAGE, SUB_S, SUB_R, none, preBlock);
+        registry.isValidSignature(message, subS, subR, none, preBlock);
 
         // ...and a fresh reference block does not help either: X_all is back to its full value.
         vm.roll(block.number + 10);
-        assertFalse(registry.isValidSignature(MESSAGE, SUB_S, SUB_R, none, _refBlock()));
+        assertFalse(registry.isValidSignature(message, subS, subR, none, _refBlock()));
     }
 
     // The threshold is measured against the *current* totalWeight, so removing an operator
@@ -275,13 +238,13 @@ contract SchnorrStakeRegistryTest is Test {
         address heavy = r.pointAddress(opX[1], opY[1]);
         address[] memory ns = new address[](1);
         ns[0] = heavy;
-        assertFalse(r.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock()), "20/120 is below 2/3");
+        assertFalse(r.isValidSignature(message, subS, subR, ns, _refBlock()), "20/120 is below 2/3");
 
         r.deregisterOperator(heavy);
         vm.roll(block.number + 10);
 
         address[] memory none = new address[](0);
-        assertTrue(r.isValidSignature(MESSAGE, SUB_S, SUB_R, none, _refBlock()), "20/20 is a quorum");
+        assertTrue(r.isValidSignature(message, subS, subR, none, _refBlock()), "20/20 is a quorum");
     }
 
     // A deregistered identity is no longer a valid non-signer: the verification loop reverts
@@ -294,7 +257,7 @@ contract SchnorrStakeRegistryTest is Test {
         address[] memory ns = new address[](1);
         ns[0] = id;
         vm.expectRevert(abi.encodeWithSelector(SchnorrStakeRegistry.NotRegistered.selector, id));
-        registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock());
+        registry.isValidSignature(message, subS, subR, ns, _refBlock());
     }
 
     // Re-registering a deregistered operator restores the exact original aggregate and weight,
@@ -303,8 +266,8 @@ contract SchnorrStakeRegistryTest is Test {
         registry.deregisterOperator(_nonSigner(1));
         registry.registerOperator(opX[1], opY[1], WEIGHT, popS[1], popR[1]);
 
-        assertEq(registry.aggX(), XALL_X, "aggX restored");
-        assertEq(registry.aggY(), XALL_Y, "aggY restored");
+        assertEq(registry.aggX(), xallX, "aggX restored");
+        assertEq(registry.aggY(), xallY, "aggY restored");
         assertEq(registry.totalWeight(), 3 * WEIGHT, "totalWeight restored");
     }
 
@@ -389,7 +352,7 @@ contract SchnorrStakeRegistryTest is Test {
         assertEq(r.effectiveBlock(), watermarkBefore, "watermark untouched");
 
         address[] memory none = new address[](0);
-        assertTrue(r.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock()), "still verifies");
+        assertTrue(r.isValidSignature(message, fullS, fullR, none, _refBlock()), "still verifies");
     }
 
     // The set cannot change before the horizon: any block up to `eligibleBlock - 1` still
@@ -405,14 +368,14 @@ contract SchnorrStakeRegistryTest is Test {
         r.commitNextChange();
 
         address[] memory none = new address[](0);
-        assertTrue(r.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock()), "set unchanged");
+        assertTrue(r.isValidSignature(message, fullS, fullR, none, _refBlock()), "set unchanged");
     }
 
     // Committing after the window applies exactly what the immediate path would have.
     function test_commit_appliesDeregistration() public {
         SchnorrStakeRegistry r = _noticeRegistry();
         address id = r.pointAddress(opX[1], opY[1]);
-        (uint256 ex, uint256 ey) = Secp256k1.sub(XALL_X, XALL_Y, opX[1], opY[1]);
+        (uint256 ex, uint256 ey) = Secp256k1.sub(xallX, xallY, opX[1], opY[1]);
 
         r.announceDeregister(id);
         vm.roll(r.nextPossibleMutationBlock());
@@ -440,7 +403,7 @@ contract SchnorrStakeRegistryTest is Test {
         vm.roll(r.nextPossibleMutationBlock());
         r.commitNextChange();
 
-        assertEq(r.aggX(), XALL_X, "aggregate restored on commit");
+        assertEq(r.aggX(), xallX, "aggregate restored on commit");
         assertEq(r.totalWeight(), 3 * WEIGHT, "weight credited on commit");
     }
 
@@ -455,7 +418,7 @@ contract SchnorrStakeRegistryTest is Test {
         // clears 2/3 — its weight is in the denominator either way.
         address[] memory ns = new address[](1);
         ns[0] = id;
-        assertTrue(r.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock()), "absorbed as non-signer");
+        assertTrue(r.isValidSignature(message, subS, subR, ns, _refBlock()), "absorbed as non-signer");
         assertEq(r.totalWeight(), 3 * WEIGHT, "weight still counted");
     }
 
@@ -740,20 +703,23 @@ contract SchnorrStakeRegistryTest is Test {
         address[] memory none = new address[](0);
         address[] memory ns = new address[](1);
         ns[0] = _nonSigner(1);
+        // From memory, so the brackets don't measure the fixture's storage reads.
+        ParitySignature memory full = _fullSignature();
+        ParitySignature memory sub = _subSignature();
 
         // Cold in either mode; the repeat is measured against it to tell the modes apart.
         uint256 g = gasleft();
-        registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock());
+        registry.isValidSignature(full.message, full.s, full.r, none, _refBlock());
         uint256 coldFull = g - gasleft();
 
-        registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock());
+        registry.isValidSignature(sub.message, sub.s, sub.r, ns, _refBlock());
 
         g = gasleft();
-        registry.isValidSignature(MESSAGE, FULL_S, FULL_R, none, _refBlock());
+        registry.isValidSignature(full.message, full.s, full.r, none, _refBlock());
         uint256 gasFull = g - gasleft();
 
         g = gasleft();
-        registry.isValidSignature(MESSAGE, SUB_S, SUB_R, ns, _refBlock());
+        registry.isValidSignature(sub.message, sub.s, sub.r, ns, _refBlock());
         uint256 gasOneNonSigner = g - gasleft();
 
         console2.log("Schnorr isValidSignature, 3/3 signed (0 non-signers):", gasFull);
