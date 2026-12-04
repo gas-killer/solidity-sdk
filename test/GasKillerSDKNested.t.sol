@@ -13,6 +13,7 @@ import {NestedFrames} from "../src/libraries/NestedFrames.sol";
 import {SchnorrSigner} from "./utils/SchnorrSigner.sol";
 import {NestedTreeBuilder} from "./utils/NestedTreeBuilder.sol";
 import {Bundler} from "./utils/Bundler.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 contract NestedNode is GasKillerNestedSDK {
     constructor(address registry) {
@@ -211,7 +212,7 @@ contract GasKillerSDKNestedTest is Test {
         frames[0] = _frame(address(a), address(0), 0, 1 ether, _ops1(_store(SLOT_X, 9)));
         NestedTreeBuilder.Tree memory tree = frames.build(expiryBlock);
         TreeSubmission memory sub = _submission(tree, 0);
-        bytes32 unpaid = NestedFrames.rootLeaf(0, address(a), TASK, tree.programs[0], 0);
+        bytes32 unpaid = NestedFrames.rootLeaf(0, address(a), TASK, TEST_INPUTS, tree.programs[0], 0);
 
         vm.expectRevert(abi.encodeWithSelector(IGasKillerNested.NotTreeMember.selector, unpaid));
         a.verifyAndUpdateTree(sub);
@@ -229,14 +230,18 @@ contract GasKillerSDKNestedTest is Test {
         (types[0], args[0]) = (op.kind, op.arg);
         bytes memory program = abi.encode(types, args);
 
-        bytes32 digest = twin.getMessageHash(0, TASK, program);
+        bytes32 digest = twin.getMessageHash(0, TASK, TEST_INPUTS, program);
         (uint256 s, address r) = SchnorrSigner.sign(OPERATOR_KEY, 4242, digest);
-        twin.verifyAndUpdate(uint32(block.number - 1), program, 0, TASK, s, r, new address[](0));
+        twin.verifyAndUpdate(uint32(block.number - 1), program, 0, TASK, TEST_INPUTS, s, r, new address[](0));
 
         NestedTreeBuilder.Frame[] memory frames = new NestedTreeBuilder.Frame[](1);
         frames[0] = _frame(address(a), address(0), 0, 0, _ops1(_store(SLOT_X, 77)));
         NestedTreeBuilder.Tree memory tree = frames.build(expiryBlock);
-        assertEq(tree.frameLeaves[0], a.getMessageHash(0, TASK, program), "root leaf is the single-transition digest");
+        assertEq(
+            tree.frameLeaves[0],
+            a.getMessageHash(0, TASK, TEST_INPUTS, program),
+            "root leaf is the single-transition digest"
+        );
         a.verifyAndUpdateTree(_submission(tree, 0));
 
         assertEq(_load(a, SLOT_X), _load(twin, SLOT_X));
@@ -289,6 +294,14 @@ contract GasKillerSDKNestedTest is Test {
         vm.roll(expiryBlock + 1);
         vm.expectRevert(abi.encodeWithSelector(ISchnorrApprovalRegistry.ApprovalExpired.selector, expiryBlock));
         attacker.attack(approval, address(c), tree.root, tree.frameLeaves[1], tree.witnesses[1]);
+    }
+
+    function test_rootWithZeroInputsHashIsRejected() public {
+        NestedTreeBuilder.Tree memory tree = _chainAB().build(expiryBlock);
+        TreeSubmission memory sub = _submission(tree, 0);
+        sub.inputsHash = bytes32(0);
+        vm.expectRevert(GasKillerSDK.MissingInputsHash.selector);
+        a.verifyAndUpdateTree(sub);
     }
 
     function test_unapprovedRootIsRejected() public {
@@ -482,6 +495,7 @@ contract GasKillerSDKNestedTest is Test {
             _sign(tree.root),
             rootIndex,
             TASK,
+            TEST_INPUTS,
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

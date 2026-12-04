@@ -14,6 +14,7 @@ import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
 import {StorageGuard} from "../src/libraries/StorageGuard.sol";
 import {AcceptingRegistry} from "./GasKillerSDKProtectedStorage.t.sol";
 import {MintableToken, PolicedTreasury} from "./GasKillerSDKCallPolicy.t.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// A drop-in consumer that may send at most 1 ether per hour through signed programs.
 contract RateLimitedTreasury is GasKillerOutgoingRateLimit {
@@ -137,7 +138,7 @@ contract GasKillerOutgoingRateLimitTest is Test {
         bytes memory updates = _encode(p);
         uint256 ti = target.stateTransitionCount();
         if (revertData.length != 0) vm.expectRevert(revertData);
-        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, 1, address(1), new address[](0));
+        target.verifyAndUpdate(uint32(block.number - 1), updates, ti, FN, TEST_INPUTS, 1, address(1), new address[](0));
     }
 
     /// @dev One transition sending `value` to the attacker.
@@ -260,7 +261,9 @@ contract GasKillerOutgoingRateLimitTest is Test {
             _op(p, StateUpdateType.STORE, abi.encode(TRACKER_SLOT, bytes32(i + 1)));
             _send(p, ATTACKER, 0.6 ether);
             bytes memory updates = _encode(p);
-            subs[i] = TaskSubmission(uint32(block.number - 1), updates, i, FN, 1, address(1), new address[](0), 0);
+            subs[i] = TaskSubmission(
+                uint32(block.number - 1), updates, i, FN, TEST_INPUTS, 1, address(1), new address[](0), 0
+            );
         }
         vm.expectRevert(_exceeded(1, 0.6 ether, 0.4 ether));
         t.verifyAndUpdateBatch(subs);

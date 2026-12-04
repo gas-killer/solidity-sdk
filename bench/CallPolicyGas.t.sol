@@ -10,6 +10,7 @@ import {GasKillerTokenRateLimit} from "../src/extensions/GasKillerTokenRateLimit
 import {GasKillerCallAllowList} from "../src/extensions/GasKillerCallAllowList.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TEST_INPUTS} from "../test/utils/TestInputs.sol";
 
 contract BenchToken is ERC20 {
     constructor() ERC20("Bench", "B") {}
@@ -232,7 +233,7 @@ contract CallPolicyGasTest is Test {
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -253,7 +254,7 @@ contract CallPolicyGasTest is Test {
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -291,13 +292,19 @@ contract CallPolicyGasTest is Test {
         a[0] = abi.encode(TRACKER_SLOT, bytes32(uint256(1)));
         for (uint256 i = 1; i <= m; ++i) {
             t[i] = StateUpdateType.CALL;
-            a[i] = abi.encode(tokens[0], uint256(0), abi.encodeCall(IERC20.transfer, (address(sink), 1)), bytes32(0), type(uint256).max);
+            a[i] = abi.encode(
+                tokens[0],
+                uint256(0),
+                abi.encodeCall(IERC20.transfer, (address(sink), 1)),
+                bytes32(0),
+                type(uint256).max
+            );
         }
         bytes memory updates = abi.encode(t, a);
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -331,13 +338,15 @@ contract CallPolicyGasTest is Test {
         a[0] = abi.encode(TRACKER_SLOT, bytes32(uint256(1)));
         for (uint256 i = 1; i <= m; ++i) {
             t[i] = StateUpdateType.CALL;
-            a[i] = abi.encode(address(target), uint256(0), abi.encodeCall(SelfCaller.ping, ()), bytes32(0), type(uint256).max);
+            a[i] = abi.encode(
+                address(target), uint256(0), abi.encodeCall(SelfCaller.ping, ()), bytes32(0), type(uint256).max
+            );
         }
         bytes memory updates = abi.encode(t, a);
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 
@@ -360,7 +369,7 @@ contract CallPolicyGasTest is Test {
         address[] memory none = new address[](0);
         uint32 ref = uint32(block.number - 1);
         uint256 g = gasleft();
-        target.verifyAndUpdate(ref, updates, 0, FN, 1, address(1), none);
+        target.verifyAndUpdate(ref, updates, 0, FN, TEST_INPUTS, 1, address(1), none);
         used = g - gasleft();
     }
 

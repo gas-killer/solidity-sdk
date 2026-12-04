@@ -10,6 +10,8 @@ import {QuorumSignature} from "./ISchnorrApprovalRegistry.sol";
 /// @param sig             the quorum signature over `root`.
 /// @param transitionIndex expected `stateTransitionCount() - 1` of the root contract.
 /// @param targetFunction  selector bound into the root leaf.
+/// @param inputsHash      commitment to the root call's traced inputs, bound into the root leaf
+///                        (`TransitionDigest.inputsHash`).
 /// @param storageUpdates  the root frame's program.
 /// @param proof           Merkle proof of the root leaf.
 /// @param children        one `abi.encode(NestedFrames.Witness)` per `NESTED` op in the root
@@ -21,6 +23,7 @@ struct TreeSubmission {
     QuorumSignature sig;
     uint256 transitionIndex;
     bytes4 targetFunction;
+    bytes32 inputsHash;
     bytes storageUpdates;
     bytes32[] proof;
     bytes[] children;

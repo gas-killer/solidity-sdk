@@ -7,6 +7,7 @@ import {ReentrantObserver} from "../../src/examples/reentrant-checkpoint/Reentra
 import {ReentrantCheckpointFactory} from "../../src/examples/reentrant-checkpoint/ReentrantCheckpointFactory.sol";
 import {ISchnorrStakeRegistry} from "../../src/interface/ISchnorrStakeRegistry.sol";
 import {StateUpdateType, StateChangeHandlerLib} from "../../src/StateChangeHandlerLib.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// Registry stub that approves any signature — this suite exercises the
 /// state-application + re-entrancy behavior, not signature verification (covered in
@@ -69,6 +70,7 @@ contract ReentrantCheckpointTest is Test {
             program,
             transitionIndex,
             ReentrantCheckpoint.advance.selector,
+            TEST_INPUTS,
             1,
             address(0x1234),
             none
@@ -125,7 +127,14 @@ contract ReentrantCheckpointTest is Test {
             )
         );
         checkpoint.verifyAndUpdate(
-            uint32(block.number - 1), program, 0, ReentrantCheckpoint.advance.selector, 1, address(0x1234), none
+            uint32(block.number - 1),
+            program,
+            0,
+            ReentrantCheckpoint.advance.selector,
+            TEST_INPUTS,
+            1,
+            address(0x1234),
+            none
         );
         assertEq(checkpoint.stateTransitionCount(), 0, "nothing settled");
         assertEq(observer.confirmations(), 0, "observer rejected the stale read");
@@ -156,7 +165,14 @@ contract ReentrantCheckpointTest is Test {
             )
         );
         checkpoint.verifyAndUpdate(
-            uint32(block.number - 1), program, 0, ReentrantCheckpoint.advance.selector, 1, address(0x1234), none
+            uint32(block.number - 1),
+            program,
+            0,
+            ReentrantCheckpoint.advance.selector,
+            TEST_INPUTS,
+            1,
+            address(0x1234),
+            none
         );
         assertEq(checkpoint.stateTransitionCount(), 0, "nothing settled");
     }

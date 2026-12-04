@@ -116,6 +116,7 @@ struct TaskSubmission {
     bytes storageUpdates;
     uint256 transitionIndex;
     bytes4 targetFunction;
+    bytes32 inputsHash;
     uint256 s;
     address Raddr;
     address[] nonSigners;
@@ -172,14 +173,19 @@ interface IGasKillerSDKBatch {
 /// @dev `type(IGasKillerSDK).interfaceId` didn't move when the digest started binding the value,
 ///      so this ID is what tells such a consumer apart from one built on an older SDK, which
 ///      accepts a value-bearing signature with any `msg.value`. Single-function, so the ID is the
-///      `getMessageHashWithValue` selector. The `IGasKillerSDK` ID did move later, when
-///      `verifyAndUpdate` stopped taking the digest, and every consumer that reports the new ID
-///      binds the value and reports this one too.
+///      `getMessageHashWithValue` selector. The `IGasKillerSDK` ID did move later, twice: to
+///      `0x57a9b002` in v0.2.0, when `verifyAndUpdate` stopped taking the digest, and to
+///      `0xe7de2554` in v0.3.0, when the digest started binding `inputsHash`. Every consumer that
+///      reports either binds the value and reports this interface too.
+///
+///      This ID moved in v0.3.0 as well, because `getMessageHashWithValue` gained `inputsHash`:
+///      it is `0xec81296d` from v0.3.0 and `0x0fd29ece` before. Probe for both.
 interface IGasKillerValueBound {
     /// @notice The digest the quorum signs for a transition settled with `value` wei.
     function getMessageHashWithValue(
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         bytes calldata storageUpdates,
         uint256 value
     ) external view returns (bytes32);
@@ -432,6 +438,118 @@ library StorageGuard {
     }
 }
 
+// src/libraries/TransitionDigest.sol
+
+/// @notice An EIP-7702 authorization tuple, as signed: `[chainId, address, nonce, yParity, r, s]`.
+struct Authorization {
+    uint256 chainId;
+    address delegate;
+    uint64 nonce;
+    uint8 yParity;
+    uint256 r;
+    uint256 s;
+}
+
+/// @title TransitionDigest
+/// @notice The single-transition digest an operator quorum signs, shared by `GasKillerSDK`,
+///         `NestedFrames.rootLeaf` and `GasKillerSlasher` so the three can never drift apart.
+///
+/// @dev The digest is
+///      `sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputsHash, storageUpdates))`
+///      for a transition settled with no ETH, and the same with `value` appended for one settled
+///      with `value` wei.
+///
+///      `VERSION` keeps these apart from every earlier encoding. Without it, the no-ETH head here
+///      (six words) is as long as v0.2.0's with-ETH head, and the two are byte-identical when
+///      `inputsHash` and the old `value` are both `0xc0`, the `storageUpdates` offset: a v0.2.0
+///      signature over a 192-wei transition would settle here with no ETH. No earlier encoding
+///      starts with a word equal to `VERSION`, since each starts with a transition index. The two
+///      encodings here can't collide with each other: their heads differ in length, so the word
+///      after `inputsHash` is `0xe0` in one and `0x100` in the other.
+///
+///      `inputsHash` commits the quorum to the inputs it executed, so a signed transition can be
+///      re-executed by anyone holding the preimage and, if the result differs, attributed to its
+///      signers (see `GasKillerSlasher`):
+///      `inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata),
+///      gasLimit, blockGasLimit, authorizationsHash))`
+///
+///      - `caller` is the `msg.sender` the call was traced with.
+///      - `anchorBlockNumber` / `anchorBlockHash` name the state the call was traced against.
+///        The hash lets a challenger tell a reorged anchor (no fault) apart from a wrong trace.
+///      - `calldata` is the full calldata, selector included.
+///      - `gasLimit` / `blockGasLimit` are the transaction and block gas limits the call was
+///        traced under; zero means the anchor chain's own. A trace's result can depend on its gas,
+///        so a replay must run under the same limits to reproduce it.
+///      - `authorizationsHash` commits to the EIP-7702 authorizations the call was traced with
+///        (see `authorizationsHash`), zero for none: they set accounts' code before the call
+///        runs, so a replay without them runs different code.
+///
+///      Settlement checks only that `inputsHash` isn't zero, so a signer that forgets it fails
+///      loudly. Nothing else about it is checked on-chain until a slashing authority presents
+///      its preimage, or slashes the signers of one that no honest trace opens.
+library TransitionDigest {
+    /// @notice First word of every digest: `keccak256("gas-killer/transition-digest/v0.3.0")`.
+    bytes32 internal constant VERSION = 0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4;
+
+    /// @notice The commitment to a transition's execution inputs.
+    function inputsHash(
+        address caller,
+        uint256 anchorBlockNumber,
+        bytes32 anchorBlockHash,
+        bytes32 calldataHash,
+        uint256 gasLimit,
+        uint256 blockGasLimit,
+        bytes32 authorizationsHash_
+    ) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                caller, anchorBlockNumber, anchorBlockHash, calldataHash, gasLimit, blockGasLimit, authorizationsHash_
+            )
+        );
+    }
+
+    /// @notice The commitment to an EIP-7702 authorization list, in signed order:
+    ///         `keccak256(abi.encode(authorizations))`, or zero for an empty list.
+    function authorizationsHash(Authorization[] calldata authorizations) internal pure returns (bytes32) {
+        if (authorizations.length == 0) return bytes32(0);
+        return keccak256(abi.encode(authorizations));
+    }
+
+    /// @notice The digest, for `storageUpdates` held in calldata (the settlement hot path).
+    function digestCalldata(
+        uint256 transitionIndex,
+        uint256 chainId,
+        address target,
+        bytes4 targetFunction,
+        bytes32 inputs,
+        bytes calldata storageUpdates,
+        uint256 value
+    ) internal pure returns (bytes32) {
+        if (value == 0) {
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+        }
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+    }
+
+    /// @notice The digest, for `storageUpdates` held in memory. Byte-identical to `digestCalldata`.
+    function digest(
+        uint256 transitionIndex,
+        uint256 chainId,
+        address target,
+        bytes4 targetFunction,
+        bytes32 inputs,
+        bytes memory storageUpdates,
+        uint256 value
+    ) internal pure returns (bytes32) {
+        if (value == 0) {
+            return sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates));
+        }
+        return
+            sha256(abi.encode(VERSION, transitionIndex, chainId, target, targetFunction, inputs, storageUpdates, value));
+    }
+}
+
 // src/TransitionGuard.sol
 
 /// @title TransitionGuard
@@ -581,6 +699,11 @@ interface IGasKillerSDK is IERC165 {
     /// @param storageUpdates The storage updates to verify and apply
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
+    /// @param inputsHash Commitment to the traced caller, anchor block, calldata, gas limits and
+    ///        EIP-7702 authorizations
+    ///        (`TransitionDigest.inputsHash`). Must not be zero (`MissingInputsHash`); otherwise
+    ///        opaque on-chain. It lets a wrong transition be re-executed and attributed to its
+    ///        signers (`GasKillerSlasher`).
     /// @param s Aggregate Schnorr response scalar
     /// @param Raddr Aggregate nonce address `address(R)`
     /// @param nonSigners Operators that did not sign, in strictly ascending order
@@ -589,6 +712,7 @@ interface IGasKillerSDK is IERC165 {
         bytes calldata storageUpdates,
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         uint256 s,
         address Raddr,
         address[] calldata nonSigners
@@ -652,6 +776,8 @@ interface ISchnorrApprovalRegistry is ISchnorrStakeRegistry {
 /// @param sig             the quorum signature over `root`.
 /// @param transitionIndex expected `stateTransitionCount() - 1` of the root contract.
 /// @param targetFunction  selector bound into the root leaf.
+/// @param inputsHash      commitment to the root call's traced inputs, bound into the root leaf
+///                        (`TransitionDigest.inputsHash`).
 /// @param storageUpdates  the root frame's program.
 /// @param proof           Merkle proof of the root leaf.
 /// @param children        one `abi.encode(NestedFrames.Witness)` per `NESTED` op in the root
@@ -663,6 +789,7 @@ struct TreeSubmission {
     QuorumSignature sig;
     uint256 transitionIndex;
     bytes4 targetFunction;
+    bytes32 inputsHash;
     bytes storageUpdates;
     bytes32[] proof;
     bytes[] children;
@@ -1466,12 +1593,19 @@ library StateChangeHandlerLib {
 ///         **single** aggregate Schnorr signature verified against a `SchnorrStakeRegistry`
 ///         (constant gas, non-signer subtraction) and applies the signed state updates.
 ///
-/// @dev The signed message is `sha256(abi.encode(transitionIndex, block.chainid,
-///      address(this), targetFunction, storageUpdates))` for a transition settled with no ETH,
-///      and `sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction,
-///      storageUpdates, value))` for one settled with `value` wei. It is independent of the
-///      signature scheme, so the off-chain digest and the slashing/fraud-proof machinery do
-///      not depend on it.
+/// @dev The signed message is `sha256(abi.encode(VERSION, transitionIndex, block.chainid,
+///      address(this), targetFunction, inputsHash, storageUpdates))` for a transition settled
+///      with no ETH, and `sha256(abi.encode(VERSION, transitionIndex, block.chainid,
+///      address(this), targetFunction, inputsHash, storageUpdates, value))` for one settled with
+///      `value` wei, where `VERSION` is `TransitionDigest.VERSION` (see `TransitionDigest`). It is independent of the signature scheme, so the off-chain
+///      digest and the slashing machinery (`GasKillerSlasher`) do not depend on it.
+///
+///      `inputsHash` commits the quorum to the inputs it traced: caller, anchor block, full calldata,
+///      gas limits and EIP-7702 authorizations (see `TransitionDigest.inputsHash` for the preimage).
+///      Settlement checks only that it isn't zero, so a signer that leaves it unset fails loudly
+///      instead of settling a transition nobody could ever re-execute. Otherwise it is opaque; it
+///      exists so a wrong transition can later be re-executed from its signed inputs and
+///      attributed to the operators who signed it (see `GasKillerSlasher`).
 ///
 ///      Binding the value is what makes inbound ETH safe: a tracked function that credits
 ///      `msg.value` replays as plain `STORE` updates, so without it anyone could settle a
@@ -1588,6 +1722,7 @@ abstract contract GasKillerSDK is
     error FutureBlockNumber();
     error StaleBlockNumber();
     error InvalidTransitionIndex();
+    error MissingInputsHash();
     error InvalidQuorumSignature();
     error EmptyBatch();
     error InsufficientBatchValue(uint256 sent, uint256 required);
@@ -1615,6 +1750,8 @@ abstract contract GasKillerSDK is
     /// @param storageUpdates      ABI-encoded `(StateUpdateType[], bytes[])`.
     /// @param transitionIndex     expected `stateTransitionCount() - 1`.
     /// @param targetFunction      selector bound into the digest.
+    /// @param inputsHash          commitment to the traced inputs, bound into the digest
+    ///                            (see `TransitionDigest.inputsHash`).
     /// @param s                   aggregate Schnorr response scalar.
     /// @param Raddr               aggregate nonce address `address(R)`.
     /// @param nonSigners          operators that did not sign, strictly ascending.
@@ -1623,12 +1760,19 @@ abstract contract GasKillerSDK is
         bytes calldata storageUpdates,
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         uint256 s,
         address Raddr,
         address[] calldata nonSigners
     ) external payable guardTransition {
+        require(inputsHash != bytes32(0), MissingInputsHash());
         _verifyTransition(
-            referenceBlockNumber, storageUpdates, transitionIndex, targetFunction, msg.value, s, Raddr, nonSigners
+            referenceBlockNumber,
+            transitionIndex,
+            _digest(transitionIndex, targetFunction, inputsHash, storageUpdates, msg.value),
+            s,
+            Raddr,
+            nonSigners
         );
         // Inline rather than a helper: a helper isn't inlined and costs ~22 gas per settlement.
         // Must match `_guardRanges`.
@@ -1682,6 +1826,7 @@ abstract contract GasKillerSDK is
             TaskSubmission calldata sub = submissions[i];
             // Already settled (e.g. front-run or redelivered) → skip, don't poison the batch.
             if (sub.transitionIndex + 1 <= stateTransitionCount()) continue;
+            require(sub.inputsHash != bytes32(0), MissingInputsHash());
             required += sub.value;
             // What later items and any surplus brought: this item's trace didn't see it, and it
             // may not spend it.
@@ -1689,10 +1834,8 @@ abstract contract GasKillerSDK is
             StateChangeHandlerLib._setUnattributedValue(unattributed);
             _verifyTransition(
                 sub.referenceBlockNumber,
-                sub.storageUpdates,
                 sub.transitionIndex,
-                sub.targetFunction,
-                sub.value,
+                _digest(sub.transitionIndex, sub.targetFunction, sub.inputsHash, sub.storageUpdates, sub.value),
                 sub.s,
                 sub.Raddr,
                 sub.nonSigners
@@ -1714,12 +1857,11 @@ abstract contract GasKillerSDK is
     ///      and verifies the transition, but doesn't apply it. Callers must hold the
     ///      `guardTransition` latch and apply the program with `_stateChangeHandler` straight
     ///      after, which keeps the order the same as before: count, check, run.
+    ///      `digest` is the caller's `_digest` over the submitted fields.
     function _verifyTransition(
         uint32 referenceBlockNumber,
-        bytes calldata storageUpdates,
         uint256 transitionIndex,
-        bytes4 targetFunction,
-        uint256 value,
+        bytes32 digest,
         uint256 s,
         address Raddr,
         address[] calldata nonSigners
@@ -1731,9 +1873,7 @@ abstract contract GasKillerSDK is
 
         // The digest is rebuilt from the submitted fields, never taken from the caller, so a
         // payload that doesn't match what the quorum signed fails the signature check.
-        _verifyQuorum(
-            _digest(transitionIndex, targetFunction, storageUpdates, value), s, Raddr, nonSigners, referenceBlockNumber
-        );
+        _verifyQuorum(digest, s, Raddr, nonSigners, referenceBlockNumber);
     }
 
     function _verifyQuorum(
@@ -2046,14 +2186,16 @@ abstract contract GasKillerSDK is
     ///      format to learn which one a deployed consumer signs.
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
+    /// @param inputsHash The commitment to the traced inputs (`TransitionDigest.inputsHash`)
     /// @param storageUpdates The ABI-encoded storage updates
     /// @return The expected SHA-256 hash
-    function getMessageHash(uint256 transitionIndex, bytes4 targetFunction, bytes calldata storageUpdates)
-        external
-        view
-        returns (bytes32)
-    {
-        return _digest(transitionIndex, targetFunction, storageUpdates, 0);
+    function getMessageHash(
+        uint256 transitionIndex,
+        bytes4 targetFunction,
+        bytes32 inputsHash,
+        bytes calldata storageUpdates
+    ) external view returns (bytes32) {
+        return _digest(transitionIndex, targetFunction, inputsHash, storageUpdates, 0);
     }
 
     /// @notice Compute the expected message hash for a transition settled with `value` wei
@@ -2061,28 +2203,31 @@ abstract contract GasKillerSDK is
     ///      off-chain binding of the existing function.
     /// @param transitionIndex The transition index
     /// @param targetFunction The target function selector
+    /// @param inputsHash The commitment to the traced inputs (`TransitionDigest.inputsHash`)
     /// @param storageUpdates The ABI-encoded storage updates
     /// @param value The `msg.value` the transition settles with
     /// @return The expected SHA-256 hash
     function getMessageHashWithValue(
         uint256 transitionIndex,
         bytes4 targetFunction,
+        bytes32 inputsHash,
         bytes calldata storageUpdates,
         uint256 value
     ) external view returns (bytes32) {
-        return _digest(transitionIndex, targetFunction, storageUpdates, value);
+        return _digest(transitionIndex, targetFunction, inputsHash, storageUpdates, value);
     }
 
-    /// @dev Mirrored by `NestedFrames.rootLeaf`, which must stay byte-identical.
-    function _digest(uint256 transitionIndex, bytes4 targetFunction, bytes calldata storageUpdates, uint256 value)
-        private
-        view
-        returns (bytes32)
-    {
-        if (value == 0) {
-            return sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, storageUpdates));
-        }
-        return sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, storageUpdates, value));
+    /// @dev Shared with `NestedFrames.rootLeaf` and `GasKillerSlasher` through `TransitionDigest`.
+    function _digest(
+        uint256 transitionIndex,
+        bytes4 targetFunction,
+        bytes32 inputsHash,
+        bytes calldata storageUpdates,
+        uint256 value
+    ) private view returns (bytes32) {
+        return TransitionDigest.digestCalldata(
+            transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates, value
+        );
     }
 
     /// @inheritdoc TransitionGuard
