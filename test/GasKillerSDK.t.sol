@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {GasKillerSDK} from "../src/GasKillerSDK.sol";
 import {ISchnorrStakeRegistry} from "../src/interface/ISchnorrStakeRegistry.sol";
 import {StateUpdateType} from "../src/StateChangeHandlerLib.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 
 /// A registry stub that returns a settable verdict, so the SDK wrapper's control flow
 /// (digest reconstruction, transition-index and staleness checks, state application) can be
@@ -51,7 +53,11 @@ contract GasKillerSDKTest is Test {
     }
 
     function _digest(uint256 transitionIndex, bytes4 targetFn, bytes memory updates) internal view returns (bytes32) {
-        return sha256(abi.encode(transitionIndex, block.chainid, address(sdk), targetFn, updates));
+        return sha256(
+            abi.encode(
+                TransitionDigest.VERSION, transitionIndex, block.chainid, address(sdk), targetFn, TEST_INPUTS, updates
+            )
+        );
     }
 
     function test_verifyAndUpdate_appliesStore() public {
@@ -60,7 +66,7 @@ contract GasKillerSDKTest is Test {
         bytes4 fn = bytes4(keccak256("set()"));
         address[] memory none = new address[](0);
 
-        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, 1, address(0x1234), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, TEST_INPUTS, 1, address(0x1234), none);
 
         assertEq(sdk.value(), 42, "STORE applied");
         assertEq(sdk.stateTransitionCount(), ti + 1, "transition tracked");
@@ -80,7 +86,7 @@ contract GasKillerSDKTest is Test {
                 (_digest(ti, fn, updates), 1, address(0x1), none, block.number - 1)
             )
         );
-        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, 1, address(0x1), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, TEST_INPUTS, 1, address(0x1), none);
     }
 
     function test_verifyAndUpdate_revertsOnBadTransitionIndex() public {
@@ -89,7 +95,7 @@ contract GasKillerSDKTest is Test {
         uint256 badTi = 5;
         address[] memory none = new address[](0);
         vm.expectRevert(GasKillerSDK.InvalidTransitionIndex.selector);
-        sdk.verifyAndUpdate(uint32(block.number - 1), updates, badTi, fn, 1, address(0x1), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), updates, badTi, fn, TEST_INPUTS, 1, address(0x1), none);
     }
 
     function test_verifyAndUpdate_revertsWhenRegistryRejects() public {
@@ -99,7 +105,7 @@ contract GasKillerSDKTest is Test {
         bytes4 fn = bytes4(0);
         address[] memory none = new address[](0);
         vm.expectRevert(GasKillerSDK.InvalidQuorumSignature.selector);
-        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, 1, address(0x1), none);
+        sdk.verifyAndUpdate(uint32(block.number - 1), updates, ti, fn, TEST_INPUTS, 1, address(0x1), none);
     }
 
     function test_verifyAndUpdate_revertsOnFutureBlock() public {
@@ -108,6 +114,6 @@ contract GasKillerSDKTest is Test {
         bytes4 fn = bytes4(0);
         address[] memory none = new address[](0);
         vm.expectRevert(GasKillerSDK.FutureBlockNumber.selector);
-        sdk.verifyAndUpdate(uint32(block.number), updates, ti, fn, 1, address(0x1), none);
+        sdk.verifyAndUpdate(uint32(block.number), updates, ti, fn, TEST_INPUTS, 1, address(0x1), none);
     }
 }

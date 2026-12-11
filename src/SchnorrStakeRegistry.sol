@@ -7,6 +7,7 @@ import {SchnorrVerify} from "./libraries/SchnorrVerify.sol";
 import {NestedFrames} from "./libraries/NestedFrames.sol";
 import {ISchnorrStakeRegistry} from "./interface/ISchnorrStakeRegistry.sol";
 import {ISchnorrApprovalRegistry, QuorumSignature} from "./interface/ISchnorrApprovalRegistry.sol";
+import {ISchnorrSlashingRegistry} from "./interface/ISchnorrSlashingRegistry.sol";
 
 /// @title SchnorrStakeRegistry
 /// @notice Stake registry for the **aggregate Schnorr** quorum scheme — the Schnorr
@@ -57,7 +58,13 @@ import {ISchnorrApprovalRegistry, QuorumSignature} from "./interface/ISchnorrApp
 ///      root and records the approval in transient storage, where every frame of the tree reads
 ///      it through `approvedRefBlock`. Approvals never touch persistent storage, so the slot
 ///      layout above is unchanged and an approval cannot outlive its transaction.
-contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
+///
+///      Slashing: the owner names a `slasher` (a `GasKillerSlasher`), which may `slash` operators
+///      it has proven signed a fraudulent digest. A slash removes the operator from the set at once
+///      and marks the identity so it can never register again. To let the slasher attribute a
+///      signature settled under an older operator set, every mutation checkpoints the aggregate key
+///      (`aggregateAt`); operator keys need no history because an identity *is* its key.
+contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ISchnorrSlashingRegistry, ERC165 {
     /// Domain tag for the proof-of-possession message — must equal the Rust `POP_TAG`.
     bytes internal constant POP_TAG = "gas-killer/schnorr/pop/v1";
 
@@ -70,6 +77,7 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
         uint96 weight; // stake weight
         bool registered; // in the active set — the only field the verification loop consults
         uint48 exitBlock; // block of the operator's most recent exit; 0 if it has never exited
+        bool slashed; // slashed identities are removed and may never register again
     }
 
     /// @notice operator Ethereum address (= address of its pubkey point) → operator record.
@@ -79,6 +87,8 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     ///      governs membership, so a tombstone is inert for verification — it is not in `X_all`,
     ///      not counted in `totalWeight`, and rejected as a non-signer. Re-registration
     ///      overwrites the record wholesale, clearing `exitBlock`.
+    ///      The getter returns `(x, y, weight, registered, exitBlock, slashed)`. `slashed` was
+    ///      added in v0.3.0; readers built for v0.2.0 decode five values and must be updated.
     mapping(address => Operator) public operators;
 
     /// A scheduled operator-set change: announced now, applicable from `eligibleBlock`.
@@ -127,6 +137,20 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     /// which counts the holes a mid-queue cancellation leaves behind.
     uint256 internal pendingLive;
 
+    /// The aggregate key `X_all` in force from `fromBlock` until the next checkpoint.
+    struct AggregateCheckpoint {
+        uint48 fromBlock;
+        uint256 x;
+        uint256 y;
+    }
+
+    /// History of `X_all`, one entry per block in which the set changed, ascending by
+    /// `fromBlock`. Written only on mutation, never read by verification.
+    AggregateCheckpoint[] internal _aggregateHistory;
+
+    /// @notice The contract allowed to `slash` operators (zero: slashing disabled).
+    address public slasher;
+
     /// Threshold as a fraction `num/den` of total weight required to sign (e.g. 2/3).
     uint256 public immutable thresholdNum;
     uint256 public immutable thresholdDen;
@@ -158,6 +182,10 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     error NoPendingChange();
     error NoticeWindowNotElapsed(uint256 eligibleBlock);
     error NoticeWindowTooLarge();
+    error NotSlasher();
+    error OperatorSlashed(address operator);
+    error UnknownOperator(address operator);
+    error NoAggregateAt(uint256 refBlock);
 
     event OperatorRegistered(address indexed operator, uint256 weight);
     event OperatorDeregistered(address indexed operator, uint256 weight);
@@ -165,6 +193,8 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     event ChangeCancelled(uint256 indexed index, address indexed operator);
     /// Emitted when a change bypasses the notice window via the forced path.
     event ForcedMutation(address indexed operator);
+    event SlasherSet(address indexed slasher);
+    event Slashed(address indexed operator, address indexed slasher);
 
     /// Upper bound on `noticeWindow`. Keeping both terms of `block.number + noticeWindow` under
     /// half of `uint48` means `eligibleBlock` cannot wrap when narrowed — a wrapped value would
@@ -184,13 +214,17 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
         owner = _owner;
         noticeWindow = _noticeWindow;
         effectiveBlock = block.number;
+        // The empty set, so every block from deployment on has an aggregate to look up.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _aggregateHistory.push(AggregateCheckpoint({fromBlock: uint48(block.number), x: 0, y: 0}));
     }
 
     /// @dev Consumers report `IGasKillerNested` only while their registry reports
     ///      `ISchnorrApprovalRegistry` here, so a router never plans a tree this cannot settle.
     function supportsInterface(bytes4 interfaceId) public view virtual override returns (bool) {
         return interfaceId == type(ISchnorrApprovalRegistry).interfaceId
-            || interfaceId == type(ISchnorrStakeRegistry).interfaceId || super.supportsInterface(interfaceId);
+            || interfaceId == type(ISchnorrStakeRegistry).interfaceId
+            || interfaceId == type(ISchnorrSlashingRegistry).interfaceId || super.supportsInterface(interfaceId);
     }
 
     /// @dev The check is wrapped rather than inlined in the modifier body so the revert is emitted
@@ -373,6 +407,86 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     }
 
     // ---------------------------------------------------------------------------------------
+    // Slashing
+    // ---------------------------------------------------------------------------------------
+
+    /// @notice Name the contract allowed to slash. Zero disables slashing.
+    function setSlasher(address newSlasher) external onlyOwner {
+        slasher = newSlasher;
+        emit SlasherSet(newSlasher);
+    }
+
+    /// @inheritdoc ISchnorrSlashingRegistry
+    /// @dev Proof that `ops` deserve it is the slasher's job; this only applies the penalty. For
+    ///      each identity: drop any announced change, remove it from the set if it is still in it
+    ///      (a forced mutation, so it emits `ForcedMutation` and invalidates rounds in flight
+    ///      exactly as `deregisterOperator` does), and mark it slashed. The record is kept as a
+    ///      tombstone. An identity already slashed is skipped, so one operator caught twice
+    ///      cannot block the slash of the others.
+    function slash(address[] calldata ops) external override {
+        if (msg.sender != slasher) revert NotSlasher();
+        uint256 len = ops.length;
+        for (uint256 i = 0; i < len; ++i) {
+            address id = ops[i];
+            Operator storage op = operators[id];
+            if (op.x == 0 && op.y == 0) revert UnknownOperator(id);
+            if (op.slashed) continue;
+
+            uint256 oneBased = pendingChangeIndex[id];
+            if (oneBased != 0) _cancelAt(oneBased - 1);
+            if (op.registered) {
+                emit ForcedMutation(id);
+                _applyDeregister(id);
+            }
+            op.slashed = true;
+            emit Slashed(id, msg.sender);
+        }
+    }
+
+    /// @inheritdoc ISchnorrSlashingRegistry
+    function isSlashed(address operator) external view override returns (bool) {
+        return operators[operator].slashed;
+    }
+
+    /// @inheritdoc ISchnorrSlashingRegistry
+    function operatorKey(address operator) external view override returns (uint256 x, uint256 y) {
+        Operator storage op = operators[operator];
+        if (op.x == 0 && op.y == 0) revert UnknownOperator(operator);
+        return (op.x, op.y);
+    }
+
+    /// @inheritdoc ISchnorrSlashingRegistry
+    function aggregateAt(uint256 refBlock) external view override returns (uint256 x, uint256 y) {
+        if (refBlock >= block.number) revert FutureReferenceBlock();
+        uint256 lo = 0;
+        uint256 hi = _aggregateHistory.length;
+        if (refBlock < _aggregateHistory[0].fromBlock) revert NoAggregateAt(refBlock);
+        // Last checkpoint with fromBlock <= refBlock.
+        while (hi - lo > 1) {
+            uint256 mid = (lo + hi) / 2;
+            if (_aggregateHistory[mid].fromBlock <= refBlock) lo = mid;
+            else hi = mid;
+        }
+        AggregateCheckpoint storage c = _aggregateHistory[lo];
+        return (c.x, c.y);
+    }
+
+    /// @dev Record the current `X_all` as in force from this block. Several mutations in one
+    ///      block collapse into one checkpoint holding the last aggregate, which is the one a
+    ///      `refBlock` equal to this block verifies against.
+    function _checkpointAggregate() private {
+        uint256 last = _aggregateHistory.length - 1;
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint48 here = uint48(block.number);
+        if (_aggregateHistory[last].fromBlock == here) {
+            _aggregateHistory[last].x = aggX;
+            _aggregateHistory[last].y = aggY;
+        } else {
+            _aggregateHistory.push(AggregateCheckpoint({fromBlock: here, x: aggX, y: aggY}));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Mutation internals
     // ---------------------------------------------------------------------------------------
 
@@ -390,6 +504,7 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
 
         id = pointAddress(x, y);
         if (operators[id].registered) revert AlreadyRegistered();
+        if (operators[id].slashed) revert OperatorSlashed(id);
 
         // Proof of possession: a single-key Schnorr signature over popMessage(id), verified
         // against this very key. Without it, plain key aggregation would be rogue-key-forgeable.
@@ -474,10 +589,12 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
     ///      carries the same check in the opposite direction.
     function _applyRegister(address id, uint256 x, uint256 y, uint96 weight) private {
         if (operators[id].registered) revert AlreadyRegistered();
-        operators[id] = Operator({x: x, y: y, weight: weight, registered: true, exitBlock: 0});
+        if (operators[id].slashed) revert OperatorSlashed(id);
+        operators[id] = Operator({x: x, y: y, weight: weight, registered: true, exitBlock: 0, slashed: false});
         (aggX, aggY) = Secp256k1.add(aggX, aggY, x, y);
         totalWeight += weight;
         effectiveBlock = block.number;
+        _checkpointAggregate();
 
         emit OperatorRegistered(id, weight);
     }
@@ -493,6 +610,7 @@ contract SchnorrStakeRegistry is ISchnorrApprovalRegistry, ERC165 {
         (aggX, aggY) = Secp256k1.sub(aggX, aggY, op.x, op.y);
         totalWeight -= weight;
         effectiveBlock = block.number;
+        _checkpointAggregate();
 
         op.registered = false;
         // A block number exceeding uint48 is unreachable (~2.8e14 blocks).

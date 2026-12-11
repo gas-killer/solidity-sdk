@@ -3,6 +3,7 @@ pragma solidity ^0.8.29;
 
 import {Test} from "forge-std/Test.sol";
 import {NestedFrames} from "../src/libraries/NestedFrames.sol";
+import {TransitionDigest} from "../src/libraries/TransitionDigest.sol";
 import {MerkleBuilder} from "./utils/MerkleBuilder.sol";
 
 /// @notice Pins the nested-settlement encodings the off-chain signer must reproduce. The same
@@ -15,16 +16,33 @@ contract NestedFramesParityTest is Test {
 
     function test_rootLeafVector() public view {
         assertEq(
-            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, hex"c0ffee", 0),
-            0x562537256ea398ca1c8f242715abcff06a6ea9d6f28669ff0ae5f61b2e19ba6c
+            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 0),
+            0x04fb7ada9fc6f403beaee982f0568744c66d954395a4c0f6bc8bb9a64f798145
         );
     }
 
     /// A root settled with ETH appends the value; zero-value roots keep the vector above.
     function test_valuedRootLeafVector() public view {
         assertEq(
-            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, hex"c0ffee", 5),
-            0x6156e09524b304a42cdb28f61833d32ae9cd019196bb907f05bf29d263fdc6fe
+            NestedFrames.rootLeaf(7, address(0xA11CE), 0x12345678, keccak256("inputs"), hex"c0ffee", 5),
+            0xef4f22b13bfad251e1fce7349f499c83377ed2b326e9903eab9d20b1f5fecfac
+        );
+    }
+
+    /// The commitment to a transition's traced inputs, signed inside the root leaf / digest. The
+    /// service and the slashing script build it from the stored task.
+    function test_inputsHashVector() public pure {
+        assertEq(
+            TransitionDigest.inputsHash(
+                address(0xB0B),
+                1060,
+                keccak256("block"),
+                keccak256(hex"12345678c0ffee"),
+                1 << 40,
+                1 << 40,
+                keccak256("auths")
+            ),
+            0x5378a5944afef57917c4fe87b5a616fd97dd2c7c98fab9c6d3c297019765d4b5
         );
     }
 

@@ -128,7 +128,7 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         SchnorrStakeRegistry fresh = new SchnorrStakeRegistry(2, 3, address(this), 0);
         fresh.registerOperator(opX[0], opY[0], uint256(type(uint96).max), popS[0], popR[0]);
         address id = fresh.pointAddress(opX[0], opY[0]);
-        (,, uint96 w, bool registered,) = fresh.operators(id);
+        (,, uint96 w, bool registered,,) = fresh.operators(id);
         assertEq(uint256(w), uint256(type(uint96).max), "stored weight lossless at the bound");
         assertTrue(registered, "registered");
         assertEq(fresh.totalWeight(), uint256(type(uint96).max), "totalWeight credits the full value");
@@ -150,7 +150,7 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         assertEq(registry.aggY(), ey, "aggY after deregister");
         assertEq(registry.totalWeight(), 2 * WEIGHT, "totalWeight debited");
 
-        (uint256 x, uint256 y, uint96 w, bool registered, uint48 exitBlock) = registry.operators(id);
+        (uint256 x, uint256 y, uint96 w, bool registered, uint48 exitBlock,) = registry.operators(id);
         assertFalse(registered, "no longer in the active set");
         assertEq(x, opX[1], "tombstone retains x");
         assertEq(y, opY[1], "tombstone retains y");
@@ -303,12 +303,12 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
     function test_reregister_clearsTombstone() public {
         address id = _nonSigner(1);
         registry.deregisterOperator(id);
-        (,,,, uint48 exitedAt) = registry.operators(id);
+        (,,,, uint48 exitedAt,) = registry.operators(id);
         assertGt(uint256(exitedAt), 0, "tombstoned");
 
         registry.registerOperator(opX[1], opY[1], WEIGHT, popS[1], popR[1]);
 
-        (,, uint96 w, bool registered, uint48 exitBlock) = registry.operators(id);
+        (,, uint96 w, bool registered, uint48 exitBlock,) = registry.operators(id);
         assertTrue(registered, "active again");
         assertEq(uint256(w), WEIGHT, "weight restored");
         assertEq(uint256(exitBlock), 0, "exitBlock cleared");
@@ -454,8 +454,8 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         vm.roll(r.nextPossibleMutationBlock());
         r.commitNextChange();
 
-        (,,, bool firstActive,) = r.operators(first);
-        (,,, bool secondActive,) = r.operators(second);
+        (,,, bool firstActive,,) = r.operators(first);
+        (,,, bool secondActive,,) = r.operators(second);
         assertFalse(firstActive, "head applied first");
         assertTrue(secondActive, "tail still pending");
     }
@@ -533,7 +533,7 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         vm.roll(r.nextPossibleMutationBlock());
         r.commitNextChange();
         assertEq(r.totalWeight(), WEIGHT, "credited once");
-        (,, uint96 w, bool registered,) = r.operators(id);
+        (,, uint96 w, bool registered,,) = r.operators(id);
         assertTrue(registered);
         assertEq(uint256(w), WEIGHT);
     }
@@ -590,8 +590,8 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         // The untouched head still commits on its original schedule.
         vm.roll(horizon);
         r.commitNextChange();
-        (,,, bool firstActive,) = r.operators(first);
-        (,,, bool secondActive,) = r.operators(second);
+        (,,, bool firstActive,,) = r.operators(first);
+        (,,, bool secondActive,,) = r.operators(second);
         assertFalse(firstActive, "head applied");
         assertTrue(secondActive, "cancelled entry never applied");
     }
@@ -610,7 +610,7 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         r.cancelChange(compromised);
         r.deregisterOperator(compromised); // no roll between these
 
-        (,,, bool active,) = r.operators(compromised);
+        (,,, bool active,,) = r.operators(compromised);
         assertFalse(active, "removed immediately");
         assertEq(r.totalWeight(), 2 * WEIGHT);
         assertEq(r.pendingChangeCount(), 1, "the other operator's change survived");
@@ -631,8 +631,8 @@ contract SchnorrStakeRegistryTest is SchnorrParityFixture {
         vm.roll(r.nextPossibleMutationBlock());
         r.commitNextChange();
 
-        (,,, bool firstActive,) = r.operators(first);
-        (,,, bool secondActive,) = r.operators(second);
+        (,,, bool firstActive,,) = r.operators(first);
+        (,,, bool secondActive,,) = r.operators(second);
         assertTrue(firstActive, "cancelled entry never applied");
         assertFalse(secondActive, "the surviving entry applied");
         assertEq(r.pendingChangeCount(), 0);

@@ -4,6 +4,7 @@ pragma solidity ^0.8.29;
 import {StateUpdateType} from "../../src/StateChangeHandlerLib.sol";
 import {NestedFrames} from "../../src/libraries/NestedFrames.sol";
 import {MerkleBuilder} from "./MerkleBuilder.sol";
+import {TEST_INPUTS} from "./TestInputs.sol";
 
 /// @notice Builds a signed-ready nested tree from frame specs, the way the off-chain signer
 ///         does: leaves bottom-up, the tree, then witnesses bottom-up.
@@ -44,7 +45,7 @@ library NestedTreeBuilder {
             kids[i - 1] = _resolveNested(f, tree.frameLeaves);
             tree.programs[i - 1] = abi.encode(f.types, f.args);
             tree.frameLeaves[i - 1] = i == 1
-                ? NestedFrames.rootLeaf(f.index, f.target, f.targetFunction, tree.programs[0], f.value)
+                ? NestedFrames.rootLeaf(f.index, f.target, f.targetFunction, TEST_INPUTS, tree.programs[0], f.value)
                 : NestedFrames.nestedLeaf(f.target, f.index, f.caller, f.value, f.calldataHash, tree.programs[i - 1]);
         }
 

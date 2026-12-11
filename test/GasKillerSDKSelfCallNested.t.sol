@@ -10,6 +10,7 @@ import {TreeSubmission} from "../src/interface/IGasKillerNested.sol";
 import {QuorumSignature} from "../src/interface/ISchnorrApprovalRegistry.sol";
 import {SchnorrSigner} from "./utils/SchnorrSigner.sol";
 import {NestedTreeBuilder} from "./utils/NestedTreeBuilder.sol";
+import {TEST_INPUTS} from "./utils/TestInputs.sol";
 
 /// A nested consumer with a self-gated setter, which it allows signed programs to call on
 /// itself or not, as set at deployment.
@@ -192,6 +193,7 @@ contract GasKillerSDKSelfCallNestedTest is Test {
             QuorumSignature(s, r, new address[](0), block.number - 1),
             0,
             ROOT_FN,
+            TEST_INPUTS,
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

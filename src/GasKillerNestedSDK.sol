@@ -62,13 +62,19 @@ abstract contract GasKillerNestedSDK is GasKillerSDK, IGasKillerNested {
     }
 
     function _settleRoot(TreeSubmission calldata submission) private trackState {
+        require(submission.inputsHash != bytes32(0), MissingInputsHash());
         uint256 refBlock = submission.sig.refBlock;
         require(refBlock < block.number, FutureBlockNumber());
         require(refBlock + _getBlockStaleMeasure() >= block.number, StaleBlockNumber());
         require(submission.transitionIndex + 1 == stateTransitionCount(), InvalidTransitionIndex());
 
         bytes32 leaf = NestedFrames.rootLeaf(
-            submission.transitionIndex, address(this), submission.targetFunction, submission.storageUpdates, msg.value
+            submission.transitionIndex,
+            address(this),
+            submission.targetFunction,
+            submission.inputsHash,
+            submission.storageUpdates,
+            msg.value
         );
         require(NestedFrames.isMemberCalldata(submission.proof, submission.root, leaf), NotTreeMember(leaf));
 

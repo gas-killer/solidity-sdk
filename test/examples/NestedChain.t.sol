@@ -11,6 +11,7 @@ import {NestedVault} from "../../src/examples/nested-chain/NestedVault.sol";
 import {NestedRouter} from "../../src/examples/nested-chain/NestedRouter.sol";
 import {SchnorrSigner} from "../utils/SchnorrSigner.sol";
 import {NestedTreeBuilder} from "../utils/NestedTreeBuilder.sol";
+import {TEST_INPUTS} from "../utils/TestInputs.sol";
 
 /// @notice End to end: a real `process` call stack (router → vault → ledger) settled as one
 ///         signed nested tree reproduces native execution exactly, for less gas.
@@ -168,6 +169,7 @@ contract NestedChainTest is Test {
             _sign(tree.root),
             0,
             NestedRouter.process.selector,
+            TEST_INPUTS,
             tree.programs[0],
             tree.rootProof,
             tree.rootChildren

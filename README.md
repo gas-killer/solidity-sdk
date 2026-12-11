@@ -120,11 +120,30 @@ task was analyzed with:
 
 | Settled with | Signed digest |
 |---|---|
-| no ETH | `sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, storageUpdates))` |
-| `value` wei | `sha256(abi.encode(transitionIndex, block.chainid, address(this), targetFunction, storageUpdates, value))` |
+| no ETH | `sha256(abi.encode(VERSION, transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates))` |
+| `value` wei | `sha256(abi.encode(VERSION, transitionIndex, block.chainid, address(this), targetFunction, inputsHash, storageUpdates, value))` |
 
-The two encodings cannot collide, because their heads differ in length. `getMessageHash` returns
-the zero-value digest and `getMessageHashWithValue` either one.
+`VERSION` is the `bytes32` `keccak256("gas-killer/transition-digest/v0.3.0")`
+(`0x759240d1f4b5ca8d389d48ae09f09f59bf07e4fe7c14e2e8b5b74d5e5796d7d4`), exported as
+`TransitionDigest.VERSION`.
+
+`inputsHash = keccak256(abi.encode(caller, anchorBlockNumber, anchorBlockHash, keccak256(calldata), gasLimit, blockGasLimit, authorizationsHash))`
+commits the quorum to the call it traced: the `msg.sender`, the block whose state it ran against,
+the full calldata, the transaction and block gas limits it ran under (zero for the chain's own),
+and its EIP-7702 authorizations (`keccak256(abi.encode(authorizations))`, zero for none).
+Everything a replay needs to reproduce the trace is in the preimage. Settlement checks only that it isn't zero (`MissingInputsHash`), so a
+signer that leaves it unset fails loudly. Beyond that it is opaque on-chain; it is what lets a
+wrong transition be re-executed and its signers slashed (see [Slashing](#slashing)). All three encodings live in
+`libraries/TransitionDigest.sol`, which the SDK, the nested root leaf and the slasher share.
+SDK v0.2.0 signs the same fields without `VERSION` or `inputsHash`; for older versions, see the
+interface ID table below.
+
+The two encodings here cannot collide, because their heads differ in length. `VERSION` keeps them
+apart from earlier versions' encodings too. Without it, the no-ETH encoding would have as many
+head words as v0.2.0's with-ETH encoding. Then an `inputsHash` of `0xc0` would make it
+byte-identical to a v0.2.0 digest for 192 wei, so that signature could settle on an upgraded
+consumer with no ETH. `getMessageHash` returns the zero-value digest and
+`getMessageHashWithValue` either one.
 
 The chain id stops a signature from settling on another chain. Without it, a consumer deployed at
 the same address on two chains (a deterministic factory, or the same deployer nonce), behind
@@ -136,12 +155,14 @@ The settler doesn't pass the digest. `verifyAndUpdate` and each `TaskSubmission`
 signed fields, the contract rebuilds the digest from them, and the registry checks the signature
 against that. The checks run in this order:
 
-1. A `referenceBlockNumber` that isn't in the past fails with `FutureBlockNumber`, and one older
+1. A zero `inputsHash` fails with `MissingInputsHash`. In `verifyAndUpdateBatch` this comes after
+   the already-settled skip in step 3, so a skipped submission isn't checked.
+2. A `referenceBlockNumber` that isn't in the past fails with `FutureBlockNumber`, and one older
    than the stale window with `StaleBlockNumber`.
-2. A `transitionIndex` other than the next one fails with `InvalidTransitionIndex`. In
+3. A `transitionIndex` other than the next one fails with `InvalidTransitionIndex`. In
    `verifyAndUpdateBatch`, a submission whose index is already settled is skipped instead, and
    only an index above the next one reverts.
-3. The registry checks the signature. With the bundled `SchnorrStakeRegistry`, a
+4. The registry checks the signature. With the bundled `SchnorrStakeRegistry`, a
    `referenceBlockNumber` from before the last operator-set change fails with `StaleSnapshot`,
    unsorted or duplicate `nonSigners` with `NonSignersNotSorted`, and an unregistered non-signer
    with `NotRegistered`.
@@ -157,26 +178,32 @@ gives only the zero-value digest.
 
 The `IGasKillerSDK` interface ID is the `verifyAndUpdate` selector, so it identifies the format:
 
-| `IGasKillerSDK` ID | `verifyAndUpdate` takes the digest | Digest binds the chain id |
-|---|---|---|
-| `0x57a9b002` (v0.2.0 and later) | no | yes |
-| `0x82b35a01` (v0.1.0 and earlier) | yes, as its first argument | no |
+| `IGasKillerSDK` ID | `verifyAndUpdate` takes the digest | Digest binds the chain id | Digest binds `inputsHash` |
+|---|---|---|---|
+| `0xe7de2554` (v0.3.0 and later) | no | yes | yes |
+| `0x57a9b002` (v0.2.0) | no | yes | no |
+| `0x82b35a01` (v0.1.0 and earlier) | yes, as its first argument | no | no |
 
 Unreleased builds from `main` between v0.1.0 and v0.2.0 report `0x82b35a01` but do bind the
 chain id. If one of those could be deployed, call its `getMessageHash` and compare the result with
 both encodings computed off-chain.
 
-`TaskSubmission` lost its digest field in v0.2.0, so the `IGasKillerSDKBatch` ID moved too: a
-v0.2.0 consumer reports `0xe40b0195`, a v0.1.0 one `0xce8e6efc`. A build from before submissions
+`TaskSubmission` gained `inputsHash` in v0.3.0 and lost its digest field in v0.2.0, so the
+`IGasKillerSDKBatch` ID moved with each: a v0.3.0 consumer reports `0x1d9f92bc`, a v0.2.0 one
+`0xe40b0195`, a v0.1.0 one `0xce8e6efc`. A build from before submissions
 carried `value` reports `0x2ea5ee1d`, under the same `0x82b35a01` core ID. Probe for the batch ID
 that matches the submission layout you send.
 
+`TreeSubmission` also gained `inputsHash` in v0.3.0, so the `IGasKillerNested` ID moved from
+`0x78481874` (v0.2.0) to `0xcca9d500`. A router that probes for the old ID treats a v0.3.0 nested
+consumer as non-nested and won't plan trees for it.
+
 The ID didn't move when the digest started binding the value, so among `0x82b35a01` consumers it
 can't tell one that binds the value from one that accepts a value-bearing signature with any
-`msg.value`. Consumers that bind it also report `IGasKillerValueBound` (`0x0fd29ece`, the
-`getMessageHashWithValue` selector) through ERC-165. Check for it before sending a task with value
-to a `0x82b35a01` consumer. Every consumer that reports `0x57a9b002` binds the value and reports it
-too.
+`msg.value`. Consumers that bind it also report `IGasKillerValueBound` (`0xec81296d` from v0.3.0,
+`0x0fd29ece` before; the `getMessageHashWithValue` selector) through ERC-165. Check for it before sending a task with value
+to a `0x82b35a01` consumer. Every consumer that reports `0x57a9b002` or `0xe7de2554` binds the
+value and reports it too.
 
 This is what makes inbound value safe. A tracked function that credits `msg.value` (a deposit, a
 mint for ETH, a payable purchase) replays as plain `STORE` updates, so without the binding anyone
@@ -253,6 +280,84 @@ See `src/examples/nested-chain` (`NestedRouter` → `NestedVault` → `NestedLed
 `src/examples/nested-deposit` (`DepositGateway` → `DepositVault`, a `NESTED` op that forwards
 ETH). The root leaf binds the `msg.value` the tree settles with, just as the `verifyAndUpdate`
 digest does, and each nested leaf binds the value its parent forwards.
+
+## Slashing
+
+An operator that signs a transition the call it names would not produce can be slashed. The MVP
+is deliberately small: a slash ejects the signers from the operator set and bars them from
+registering again. It takes no funds and does not depend on EigenLayer.
+
+**The offenses.** Signing is enough for either; the transition need not have settled.
+
+- **A wrong transition** (`slash`): signing a digest whose `storageUpdates` differ from what an
+  honest trace of its committed inputs produces. The authority passes the preimage of
+  `inputsHash` (`caller`, anchor block, `calldata`, gas limits, authorizations) as `TracedInputs`. The slasher checks that it
+  opens the signed `inputsHash` and that the calldata's selector is the signed `targetFunction`
+  (zero for calldata shorter than a selector), then publishes it in `InputsOpened`.
+- **A commitment nobody can open** (`slashUnopened`): signing an `inputsHash` that no honest trace
+  has, such as random bytes. Settlement can't check the preimage, so without this a quorum could
+  sign junk and make its transition impossible to re-execute or slash.
+
+**Who decides what.** Whether a transition is wrong is decided off-chain: the slashing authority
+(a multisig) re-executes the committed inputs, for example with the service's
+`POST /admin/slash/check`, and compares the result with the signed program. `GasKillerSlasher`
+(`src/slashing/`) proves on-chain *who signed exactly this*:
+
+1. It rebuilds the digest from the evidence, the signed `inputsHash` included, with
+   `TransitionDigest`.
+2. It checks that `accused ∪ nonSigners` is the operator set at the signature's reference block:
+   both lists strictly ascending and disjoint, their keys summing to the registry's checkpointed
+   aggregate (`aggregateAt(refBlock)`).
+3. It verifies the signature against `Σ accused`, the signers' aggregate key.
+
+So the authority can name only operators whose keys are in a valid signature over the digest it
+presents; it cannot frame an honest non-signer. It is trusted only on the question of fraud.
+
+A matching sum doesn't always mean one exact signer set. Proof of possession stops anyone from
+registering a key built from an honest operator's key, but colluding operators can register a
+key that is the sum of their own (`K3 = K1 + K2`). A signature under `K3` then also verifies as
+`{K1, K2}`, and no single call can name all three: their sum is `2·K3`. Slash each breakdown in
+its own call; the per-operator record below lets the later ones through. The slasher
+doesn't check that the anchor block is at or before the reference block, or that the target
+settles against this registry: neither bears on who signed, and a consumer can change registries
+after the signature.
+
+The slasher records each slash per digest and operator (`slashedFor`). A second signature over the
+same digest, from another group (another round, or after the set changed), stays slashable. Only
+the operators not yet slashed for that digest are slashed and passed to the penalty, and the call
+reverts with `AlreadySlashed` if none are left.
+
+**The penalty.** `SchnorrStakeRegistry.slash`, callable only by the registry's `slasher`, drops
+any announced change for each operator, removes it from the set if it is still in it (a forced
+mutation: it emits `ForcedMutation` and invalidates rounds in flight, like `deregisterOperator`),
+and sets `slashed`, which makes `announceRegister`, `registerOperator` and a queued registration
+revert with `OperatorSlashed`. `slashed` is a new last field of the registry's `Operator`
+record, so the public `operators(address)` getter returns six values from v0.3.0, not five:
+`(x, y, weight, registered, exitBlock, slashed)`. Update off-chain decoders that read it, or use
+`isSlashed(address)`. An optional `ISlashPenalty` hook on the slasher runs after; a bond
+vault or a restaking adapter plugs in there. A hook that reverts doesn't undo the ejection: the
+slasher emits `PenaltyFailed` and carries on. `setPenalty` accepts only a contract, or zero for
+none.
+
+**History.** Every operator-set change checkpoints the aggregate key, so a signature can be
+attributed after the set has moved on. Operator keys need no history, because an identity is the
+address of its key, and exited operators keep their record as a tombstone.
+
+**Deploying.** Deploy `GasKillerSlasher(registry, authority)` and call `registry.setSlasher` from
+the registry owner. `setSlasher(address(0))` turns slashing off.
+
+**Not yet covered**, in rough order of what to do next:
+
+- Recording each operator's own commitment and partial signature. A slash today is all-or-none
+  across a signature's signers: every signer of a bad digest is slashed together (a signer whose
+  key was stolen can't be spared), a shared bug or bad RPC isn't told apart from malice, and an
+  operator that commits wrong digests that never gather a signature leaves no evidence.
+- A veto window between a slash being proposed and applied.
+- An economic penalty: a bond vault or an EigenLayer `AllocationManager` adapter behind
+  `ISlashPenalty`.
+- Nested trees, which sign a Merkle root rather than a single digest.
+- A validity proof (for example an SP1 re-execution) instead of the authority's off-chain trace.
+- A watcher that checks settled transitions automatically.
 
 ## Protected storage
 
@@ -802,19 +907,21 @@ access (2,600) and its callee's work, so the share is smaller than against this 
 - Value that leaves through your contract's own functions after a program has written its state,
   such as a balance a `STORE` credited, unless those functions use `limitsOutflow`.
 - Checking that a program is what the tracked function would have produced. That is what the
-  quorum attests; only a fraud or validity proof of the execution would remove that trust.
+  quorum attests. [Slashing](#slashing) makes signing a wrong one costly, but the judgment that
+  it was wrong is still made off-chain.
 
 ## Repository Structure
 
 - **`src/`** — Core SDK contracts
   - `GasKillerSDK.sol` — Abstract base; inherit this in your consumer
   - `GasKillerNestedSDK.sol` — `GasKillerSDK` plus nested settlement; inherit this instead in a contract that roots or joins a tree
-  - `SchnorrStakeRegistry.sol` — Aggregate-key registry with proof-of-possession registration and non-signer subtraction
+  - `SchnorrStakeRegistry.sol` — Aggregate-key registry with proof-of-possession registration, non-signer subtraction, aggregate checkpoints and slashing
+  - `slashing/` — `GasKillerSlasher` (attributes a fraudulent digest to its signers and has the registry slash them) and the `ISlashPenalty` hook
   - `StateTracker.sol` — Tracks state transitions via an ERC-7201 storage slot
   - `StateChangeHandlerLib.sol` — Executes batched `STORE`, `CALL`, `LOG`, `CREATE`, `NESTED` and observation-check operations
   - `TransitionGuard.sol` — EIP-1153 reentrancy / in-transition latch, keyed by the active nested root
-  - `interface/` — `IGasKillerSDK`, `IGasKillerSDKBatch`, `IGasKillerNested`, `ISchnorrStakeRegistry`, `ISchnorrApprovalRegistry`, and the Alloy-compatible `IStateUpdateTypes`
-  - `libraries/` — `Secp256k1` (affine point math), `SchnorrVerify` (constant-gas `ecrecover`-trick verify), `NestedFrames` (nested-settlement leaves, tree membership and witnesses) `StorageGuard` (protected storage ranges for `STORE` updates) `OutgoingRateLimit` (token bucket over the ETH signed programs send) `TokenRateLimit` (per-token budgets over measured ERC-20 outflow) and `CallAllowList` (default-deny `(target, selector)` check for signed ops)
+  - `interface/` — `IGasKillerSDK`, `IGasKillerSDKBatch`, `IGasKillerNested`, `ISchnorrStakeRegistry`, `ISchnorrApprovalRegistry`, `ISchnorrSlashingRegistry`, and the Alloy-compatible `IStateUpdateTypes`
+  - `libraries/` — `TransitionDigest` (the signed digest and `inputsHash`), `Secp256k1` (affine point math), `SchnorrVerify` (constant-gas `ecrecover`-trick verify), `NestedFrames` (nested-settlement leaves, tree membership and witnesses) `StorageGuard` (protected storage ranges for `STORE` updates) `OutgoingRateLimit` (token bucket over the ETH signed programs send) `TokenRateLimit` (per-token budgets over measured ERC-20 outflow) and `CallAllowList` (default-deny `(target, selector)` check for signed ops)
   - `extensions/` — Optional drop-in bases: `GasKillerOutgoingRateLimit` (outgoing-ETH rate limit, and `limitsOutflow` for your own payouts), `GasKillerTokenRateLimit` (plus per-token limits) and `GasKillerCallAllowList` (default-deny call allow-list), each with a `Nested` variant
 - **`src/examples/`** — Demo apps: `ArraySummation`(`Factory`), `ReentrantCheckpoint`(`Factory`), and the nested-settlement `nested-chain`, `nested-cycle` and `nested-deposit` examples
 - **`script/`** — Deployment scripts
